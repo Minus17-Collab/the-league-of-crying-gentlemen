@@ -56,3 +56,7 @@ A starter-sum mismatch is more than 0.01 for any team-week. That's a scoring que
 2. **Test 1 fixtures:** at least one QB, one K and one D/ST player-week. This covers `pointsOverrides["16"]` and the 0/1 defense band flags.
 3. **`compute-draft-grades --dry-run --year 2026`** must bypass the locked-only filter **in memory only**; it writes nothing.
 4. **Starters with zero stat lines:** list them and always STOP. There's no bye data source to excuse them automatically.
+
+
+## Owner decision (2026-12-08): Q1 = Option A. Compute with `computePoints`, and use ESPN `appliedTotal` only as the cross-check. This plan is unblocked once P2 lands.
+

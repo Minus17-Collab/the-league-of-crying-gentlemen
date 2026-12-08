@@ -91,3 +91,7 @@ Tests 1–5 pass, the owner has applied the migration to prod (or asked you to),
 7. **Test 4:** require transactions in most weeks that had activity, plus a "count never decreases" check. "More than 9" is too weak.
 8. **Script tests:** put `// @vitest-environment node` at the top (the config sets jsdom globally). Use `randomUUID` from `node:crypto`.
 9. **Draft picks (M-07):** upsert on `(season_id, overall_pick)`; no season-wide delete.
+
+
+## Owner decision (2026-12-08): Q2 = backfill if ESPN serves the data: 2026 weeks 1–13, then 2023–2025. Probe each season with one `mTransactions2&scoringPeriodId=1` call first, and report what comes back before writing anything.
+

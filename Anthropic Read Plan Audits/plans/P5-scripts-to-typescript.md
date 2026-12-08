@@ -64,3 +64,7 @@ Any before/after comparison differs. A difference means the mirrors had already 
 3. **tsconfig:** add `verbatimModuleSyntax: true`. Strip-types needs `import type` for type-only imports. Check that TypeScript is 5.8 or later before `erasableSyntaxOnly`; STOP if it isn't.
 4. **P5e:** add a replay-from-archive mode, and compare old vs new against the **same** payload. Live dry-run counts aren't deterministic.
 5. **Add the transaction-type divergence** between `sync-espn.mjs` and `normalize.ts:135-140` (M-04) to the diff list.
+
+
+## Owner decision (2026-12-08): Q6 = built-in `node --experimental-strip-types` (with `--conditions=react-server`). Do not add `tsx`.
+

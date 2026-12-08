@@ -450,6 +450,17 @@ Merged into P6 `env.ts`: Zod `min(1)` and URL checks with literal `process.env.N
 - `src/sanity.test.ts` is a leftover placeholder. Remove it in P7, with the owner's OK.
 
 Also from that audit: the sync's stat-id map matches `mappings.ts` exactly. P5's "diff the maps first" check should therefore pass, but still run it.
+## 9a. Owner decisions (2026-12-08 12:49 UTC)
+
+| Q | Decision |
+|---|---|
+| Q1 lineup points | **Option A:** compute with `computePoints` from `stat_lines`, with ESPN `appliedTotal` as the cross-check. |
+| Q2 transaction backfill | **Yes, if ESPN still serves the data.** 2026 weeks 1–13, and 2023–2025 if available. STOP and report what ESPN returns. Never fabricate. |
+| Q3 photos | Yes. The owner will supply the Marcus and Xavier photos later. |
+| Q4 season lock | **Detected automatically, locked only with the owner's approval.** After the last scheduled game of the season, plus the following Wednesday for stat corrections, the system checks the `canLock` gates. If they pass, it puts the season in a temporary lock (the sync stops writing it) and asks the owner. Only with the owner's approval does it set `is_locked = true` and run grades and records. |
+| Q5 migration 13 | Commit it. |
+| Q6 TS runner | Built-in `node --experimental-strip-types`. No `tsx`. |
+| Q8 draft grades | **Freeze.** A season's grades never change after it locks. The regrade curve for a newly locked season may use earlier seasons, but it never rewrites their rows. |
 ## 9. Questions for the owner
 
 1. **Q1 (F-03):** For 2026 lineup points, should they be computed by our engine from `stat_lines` (recommended, with ESPN as cross-check), or should ESPN's `appliedTotal` be stored as-is?

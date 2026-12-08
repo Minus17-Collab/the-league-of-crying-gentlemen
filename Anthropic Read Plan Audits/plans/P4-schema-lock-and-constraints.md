@@ -64,3 +64,14 @@ Any existing row violates a new CHECK, or a page's numbers change in acceptance 
 2. **Exclude from the trigger:** `record_results`, `draft_pick_grades`, `data_gaps`, `sync_runs` and `awards`. Consider blocking edits to a locked `seasons` row other than the `is_locked` flip.
 3. **`lock-season` runs grading only after owner decision Q8 (M-03).** The decision is whether to freeze earlier seasons' grades. STOP until it's answered.
 4. **RUNBOOK:** unlocking and re-syncing a season wipes its transactions and cascades to draft grades (M-07, F-02) until P2 lands. Write that down.
+
+## Owner decisions (2026-12-08). Final.
+- **Q4: automatic detection, owner-approved lock.**
+  - Add `seasons.lock_pending_at timestamptz` (additive).
+  - A step in `sync.yml` (after the sync) runs `lock-season --check`.
+  - When the last scheduled matchup period is final **and** the Wednesday after it has passed (US Eastern; this lets stat corrections land), and `canLock` passes, it sets `lock_pending_at` and sends a Discord message asking for approval.
+  - While `lock_pending_at` is set, the sync treats the season as read-only.
+  - The real lock (`is_locked = true`, then grades, then records) runs only through `lock-season --confirm`, which the owner approves (a manual `workflow_dispatch` with a `confirm` input, or a Claude run after the owner's yes in the thread).
+  - Never set `is_locked` without that approval.
+- **Q8: freeze grades.** `compute-draft-grades` writes grades only for the season being locked. It must never update rows of already-locked seasons. Earlier seasons may feed the curve as inputs. Acceptance: `draft_pick_grades` rows for 2023–2025 are byte-identical before and after locking 2026.
+- **Q5:** commit `20260101000013_document_sync_status_view_security.sql` as-is (it's already applied).
