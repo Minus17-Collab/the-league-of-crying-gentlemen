@@ -4,7 +4,7 @@ audit: full-audit-2026-12
 executor: Devin, model swe-2-high (free); split into mini-plans P5a–P5e, one per session
 findings: F-05, then F-11, F-20
 depends_on_plan: P1–P3 merged (avoid rewriting a file mid-fix)
-status: draft, needs Q6 (strip-types vs tsx)
+status: ready after P1–P3 (Q6 decided 2026-12-08: Node built-in strip-types, no tsx)
 ---
 
 # P5: One implementation per algorithm. Production scripts import the tested TS modules.
