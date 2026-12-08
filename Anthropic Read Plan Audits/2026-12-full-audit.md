@@ -299,9 +299,10 @@ Phases are grouped so files don't collide between parallel agents. Each phase is
 ### Phase 4:                        F-08 (depends on F-01, F-03, F-07), F-14, F-15, F-16 -> plans/P4-schema-lock-and-constraints.md
 ### Phase 5:                        F-05, then F-11, F-20 (depend on F-05)  -> plans/P5-scripts-to-typescript.md
 --- UNLOCK POINT B: scripts/, supabase/ findings complete ---
-### Phase 6:                        F-19                                    -> plans/P6-type-safety.md
+### Phase 6:                        I-02 (first), F-19, I-08                                    -> plans/P6-type-safety.md
 ### Phase 7:                        F-21 (unit tests ride along with P1-P3; static e2e + integrity checks here) -> plans/P7-tests.md
 ### Phase 8 (parallel with P4+):    D-01..D-11                              -> plans/P8-design.md
+### Phase 10 (parallel, any time): I-07 dependency upgrades -> plans/P10-dependencies.md
 ### Phase 9 (last):                 F-17 docs pass, F-18 owner action
 --- UNLOCK POINT C: audit complete ---
 ```
@@ -389,14 +390,66 @@ A separate Claude subagent reviewed every plan's tests against the code. Its cor
 ode --conditions=react-server --experimental-strip-types. The provider also leaks proTeamId and lacks retries. Diff the stat maps before deleting either copy.
 - **P6/P7:** nv.ts must read literal process.env.NEXT_PUBLIC_* fields. Mutation checks run in a scratch copy, never the shared checkout. The P7 integrity script is required before week 15.
 
-## 8c. Devin Opus 5.5 review: not run yet
+## 8c. Devin Opus 5.5 review: done (2026-12-08)
 
-The one-time paid review (Opus 5.5 High, about  cap) was approved in the thread. When I tried to start it, this PC's Claude Code permission check blocked the paid model run, and I didn't work around it. To run it yourself (read-only mode; it prints its review to the file):
-`
-& "$env:LOCALAPPDATA\Programs\Devin\resources\app\extensions\windsurf\devin\bin\devin.exe" --permission-mode normal --model claude-opus-5-5-high --prompt-file "Anthropic Read Plan Audits\devin-opus-review-prompt.md" -p > "Anthropic Read Plan Audits\devin-opus-review.md"
-`
-Alternatively, allow that command for me in Claude Code's permission settings and I'll run it and fold the results in.
+The one-time paid pass the owner approved ran read-only. The full text is in `devin-opus-review.md`. Devin couldn't reach the database or a browser, so I re-checked its key claims myself.
 
+**Verdicts:**
+- AGREE on every F- and D- finding.
+- Severity changes: F-07 drops to **MEDIUM** (the flag self-heals and only locked seasons feed champion pages, but the P4 lock gate still depends on it). F-11 drops to **LOW** (the crash path can't happen; the data leak is the real issue). D-08 is scheduled after P1–P4.
+- **F-12's fix changes.** The repo is **PUBLIC** (verified with `gh`), so uploading raw `mTeam` payloads as an artifact would publish member names and owner GUIDs. Strip `members` and `owners` before archiving, or keep the archive elsewhere.
+
+**New findings from Devin** (my verification in brackets):
+
+| ID | Sev | Finding |
+|---|---|---|
+| M-01 | HIGH | Site reads hit the 1,000-row cap. Same as I-02 for `lineup_entries` [**confirmed**: 1,115 / 1,108 / 1,103 rows]. The `players` part is **not** true today [the table has 406 rows], but it will be once history grows, so page every read anyway. |
+| M-02 | HIGH→MEDIUM | `compute-draft-grades.mjs:292-295` reads `players` unpaginated [under the cap today, 406 rows; a latent risk]. |
+| M-03 | MEDIUM | Locking a new season **rewrites older seasons' draft grades**. The regrade curve pools every locked season, 2023 included (8 teams, different scoring). **Owner decision Q8:** freeze grades per season, or accept the drift? Must be decided before P4's `lock-season` runs grading. |
+| M-04 | MEDIUM | Transaction types are probably misclassified. ESPN waiver/trade status is on `transaction.type`, not `items[].type`. The 9 rows (3 adds, 6 drops, 0 waivers) fit that. Fix it before any backfill. Trade lifecycle records may need dedupe. |
+| M-05 | MEDIUM | Unmapped stats are silently dropped, and nothing checks rule coverage [today all 2026 rule keys are mapped, 0 unmapped]. Add the guard anyway. |
+| M-06 | HIGH | **A week can be replaced with nothing.** An ESPN 200 with empty rosters (expired cookies) wipes that week's lineups, and transactions the same. Atomic RPCs don't stop that, so add a "refuse to shrink" guard. |
+| M-07 | LOW | The season-wide `draft_picks` delete cascades to `draft_pick_grades`. Upsert on `(season_id, overall_pick)` instead. |
+| M-08 | MEDIUM | `compute-records.mjs:433-439` delete-then-insert isn't atomic either. |
+| M-09 | MEDIUM | `careerRecords`, `bestWinPercentage` and `easiestScheduleAllTime` exist **only** in the `.mjs` and are untested. P5c has to port them first. |
+| M-10 | MEDIUM | Raw archives can leak personal data in a public repo (see F-12). |
+| M-11 | HIGH if done wrong | The new RPCs are executable by `PUBLIC` by default, and the anon key ships in the site. Keep `security invoker` and `revoke execute … from public, anon, authenticated`. |
+| M-12 | LOW | Matchup period vs scoring period are conflated. That's fine while `playoff_matchup_period_length = 1`; STOP if it ever isn't. |
+
+Also: `bestWinPercentage` hardcodes `games >= 14` (add it to F-15). The `sync-espn.mjs` header comment is stale (add it to F-17). Secrets in git history [**checked**: no `sbp_` token and no real `espn_s2` value in any commit; the only hits are code templates and this report's own mention].
+
+Devin's top 5:
+1. F-01 with a stale-season guard.
+2. F-02 + M-04 + M-06.
+3. F-03/F-04 with M-05 and K/DST fixtures.
+4. The lock, only after M-03 is decided.
+5. Pagination.
+
+Its plan corrections are in each plan under "Corrections from the Devin Opus review".
+## 8d. Folded in from the project-page code integrity audit (2026-12-08)
+
+That audit is in the repo at `Anthropic Read Plan Audits/2026-12-code-integrity-audit.md` on branch `claude/project-thread-job6vi`. It agrees with F-01, F-05, F-06, F-08, F-13 (concurrency) and F-15 (recap years). It adds these, which this audit missed:
+
+### I-02: Manager pages silently drop lineup rows past 1,000 — HIGH (wrong numbers on live pages today)
+- Files: `src/lib/data/league.ts:535` (`getManagerDetail` reads `lineup_entries` with `.in("team_id", teamIds)` and no paging). The all-players query (~line 950) will cross the cap later.
+- Evidence (verified 2026-12-08): the top 3 franchises have **1,115, 1,108 and 1,103** lineup rows. Supabase returns at most 1,000, so top scorers, favorite player, strongest position and players rostered are already undercounted for them.
+- Fix: one shared `fetchAllRows()` paging helper in `src/lib/data` for every growing table (`lineup_entries`, `players`, `draft_picks`, `matchups`). Better: a SQL view of per-manager totals. That also removes the long `.in()` id lists (URL length).
+- Depends on: none. Moved into **P6** as its first, highest-priority item.
+
+### I-07: Out-of-date Next.js and sharp; 47 Dependabot alerts — MEDIUM
+- `pnpm audit` shows 22 production advisories (5 critical), mostly `next@16.3.0`. GitHub shows 47 alerts. Most only matter on a running Next server, but they do run at build time.
+- Fix: upgrade `next` and `eslint-config-next` to ≥ 16.4.5 and `sharp` to ≥ 0.35.5. Dependabot branches already exist. Zod v4 waits for a planned migration. New plan **P10**.
+
+### I-08: An empty env value still gives a green build — MEDIUM
+Merged into P6 `env.ts`: Zod `min(1)` and URL checks with literal `process.env.NEXT_PUBLIC_*` reads.
+
+### I-L1 / I-L2: Sync smaller defects — LOW (added to P2)
+- `getTeams` uses `??` after `.join(" ").trim()`, so the `Team N` fallback never fires on an empty string. Use `||`.
+- An unmatched ESPN team id gives a vague not-null error. Check it and name the team.
+- `logRun` stamps `started_at` and `finished_at` at the same moment. Record the real start (added to P1 step 4).
+- `src/sanity.test.ts` is a leftover placeholder. Remove it in P7, with the owner's OK.
+
+Also from that audit: the sync's stat-id map matches `mappings.ts` exactly. P5's "diff the maps first" check should therefore pass, but still run it.
 ## 9. Questions for the owner
 
 1. **Q1 (F-03):** For 2026 lineup points, should they be computed by our engine from `stat_lines` (recommended, with ESPN as cross-check), or should ESPN's `appliedTotal` be stored as-is?
@@ -405,7 +458,8 @@ Alternatively, allow that command for me in Claude Code's permission settings an
 4. **Q4 (F-08):** Should a season lock be a manual commissioner command, or automatic once the final is final?
 5. **Q5 (F-16):** Should the untracked migration 13 be committed (it is already applied)?
 6. **Q6:** Which approach for the scripts in P5: `node --experimental-strip-types` (no new dependency, recommended) or `tsx` (a new dev dependency)?
-7. **Q7 (F-18):** Will you revoke the old Supabase access token that's in the Devin history?
+7. **Q8 (M-03):** When a season locks, should draft grades for earlier seasons stay frozen? Or is it OK that they shift as the regrade curve pools more seasons?
+8. **Q7 (F-18):** Will you revoke the old Supabase access token that's in the Devin history?
 
 ## Sources
 - Devin MCP server: https://docs.devin.ai/work-with-devin/devin-mcp

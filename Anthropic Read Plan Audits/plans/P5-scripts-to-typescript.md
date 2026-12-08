@@ -56,3 +56,11 @@ Any before/after comparison differs. A difference means the mirrors had already 
 4. **Retry:** `providers/espn/client.ts` has no retry/backoff. Port `fetchWithRetry` before the sync switches to it, or the Sep 14/Dec 6 gateway timeouts come back as failures.
 5. **Diff the stat maps first:** compare `ESPN_STAT_ID_TO_KEY` in `sync-espn.mjs` against `mappings.ts`. Report every difference to the owner **before** deleting either copy (scoring-relevant).
 6. **Comparisons:** use a local Supabase with a data dump, or JSON `--out` diffs. Supabase branches have no prod data.
+
+
+## Corrections from the Devin Opus review (2026-12-08). These OVERRIDE earlier steps where they conflict.
+1. **P5c first ports** `careerRecords`, `bestWinPercentage` and `easiestScheduleAllTime` (`compute-records.mjs:250-280`, production-only, M-09) into `src/lib/records/engine.ts` with tests. Move `games >= 14` into data (F-15).
+2. **P5d:** freeze the set of locked seasons used in the before/after comparison, so a 2026 lock in between doesn't break it (M-03).
+3. **tsconfig:** add `verbatimModuleSyntax: true`. Strip-types needs `import type` for type-only imports. Check that TypeScript is 5.8 or later before `erasableSyntaxOnly`; STOP if it isn't.
+4. **P5e:** add a replay-from-archive mode, and compare old vs new against the **same** payload. Live dry-run counts aren't deterministic.
+5. **Add the transaction-type divergence** between `sync-espn.mjs` and `normalize.ts:135-140` (M-04) to the diff list.

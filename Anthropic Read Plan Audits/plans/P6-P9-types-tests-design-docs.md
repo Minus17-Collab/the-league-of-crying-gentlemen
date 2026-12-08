@@ -74,3 +74,16 @@ Every visual task gets **acceptance criteria before any code** (lesson: the laur
 3. **P7 mutation check:** never revert fixes in the shared checkout (AGENTS.md). Copy the repo to a scratch directory, revert there, and run the tests there.
 4. **P7 static server:** it must map extensionless URLs to `.html` (`/records` serves `records.html`) and serve `404.html`. The build step needs a long `webServer.timeout` (≥ 300 s) and the Supabase env vars. Keep the Playwright `testDir` (`e2e/`) and the Vitest globs from overlapping.
 5. **Make P7's integrity script required, not optional, before week 15.** The sync writes in several steps, and `partial` status plus a post-run integrity check is the safety net.
+
+## Additions from the project-page integrity audit (2026-12-08)
+
+**P6 step 0 (do first; live pages are wrong today): I-02 paging**
+- Create `src/lib/data/fetchAllRows.ts`: a generic paged reader using `.range(from, from + 999)` until a short page comes back. Typed, no `any`.
+- Use it in `getManagerDetail` (`league.ts:535`, `lineup_entries`), in the all-players query (~950), and for every read of `lineup_entries`, `players`, `draft_picks` or `matchups`.
+- Replace long `.in("team_id", ids)` lists with a join through `teams.franchise_id` where possible.
+- Acceptance:
+  - Unit test: the helper concatenates 3 pages of 1000/1000/250 rows from a fake client.
+  - Build check: for franchise `cf36cb26-…` (1,115 lineup rows on 2026-12-08), the manager page's "players rostered" equals `select count(distinct player_id) from lineup_entries le join teams t on t.id=le.team_id where t.franchise_id='cf36cb26-6332-4a65-829d-40f30e2ceeaf'`.
+  - This **changes page numbers on purpose**. List the before and after values for the 3 largest franchises in your summary.
+
+**P6 env (I-08):** the Zod schema rejects empty strings (`min(1)`) and non-URLs, so a missing Actions variable fails the build loudly.

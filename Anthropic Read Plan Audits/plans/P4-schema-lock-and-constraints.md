@@ -57,3 +57,10 @@ Any existing row violates a new CHECK, or a page's numbers change in acceptance 
 
    Without `--confirm`, it writes nothing (test this).
 6. **Branch caveat:** Supabase branches have no prod data, so do the before/after comparisons on a local Supabase with a data dump (see P2 correction 3).
+
+
+## Corrections from the Devin Opus review (2026-12-08). These OVERRIDE earlier steps where they conflict.
+1. **Make acceptance 1 real:** a row trigger doesn't fire on 0 rows. On the test database, seed a locked season with a matchup, assert `count > 0`, then assert the update fails.
+2. **Exclude from the trigger:** `record_results`, `draft_pick_grades`, `data_gaps`, `sync_runs` and `awards`. Consider blocking edits to a locked `seasons` row other than the `is_locked` flip.
+3. **`lock-season` runs grading only after owner decision Q8 (M-03).** The decision is whether to freeze earlier seasons' grades. STOP until it's answered.
+4. **RUNBOOK:** unlocking and re-syncing a season wipes its transactions and cascades to draft grades (M-07, F-02) until P2 lands. Write that down.

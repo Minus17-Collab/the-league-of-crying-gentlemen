@@ -9,7 +9,8 @@ The report is `../2026-12-full-audit.md`. Each plan is self-contained so a fresh
 | P3 lineup points | F-03 | Q1 | before the season locks |
 | P4 lock + constraints | F-08, F-14, F-15, F-16 | Q4, Q5 | before the season locks (~Jan 5) |
 | P5 scripts → TS (P5a–e) | F-05, F-11, F-20 | Q6 | after P1–P3 |
-| P6 types / P7 tests / P8 design / P9 docs | F-19, F-21, D-01..D-11, F-17, F-18 | owner approval | none |
+| P6 types / P7 tests / P8 design / P9 docs | I-02 (first, live pages wrong today), F-19, I-08, F-21, D-01..D-11, F-17, F-18 | owner approval | none |
+| P10 dependencies | I-07 (next, sharp, Dependabot) | owner approval | none |
 
 ## How to run one with Devin
 

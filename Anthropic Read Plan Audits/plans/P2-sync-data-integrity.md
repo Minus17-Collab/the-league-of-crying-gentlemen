@@ -77,3 +77,17 @@ Tests 1–5 pass, the owner has applied the migration to prod (or asked you to),
 3. **No prod data on Supabase branches.** Acceptance test 5 can't run there. Either run the idempotency check against a **local Supabase** (`supabase start`) seeded from a `pg_dump --data-only` of prod, or add `--out <file>` to write the planned rows as JSON and diff two runs. Prefer `--out`: no prod writes, no dump.
 4. **Dry-run against prod** is allowed only with the P1 write guard in place (P1 step 7), which throws on any write.
 5. **Fixtures:** test 2 needs a real `mBoxscore` payload slice. Take it from the P1 upload-artifact; until then, a hand-made minimal JSON shaped like ESPN's.
+6. **I-L1:** in `getTeams`, change `[t.location, t.nickname].filter(Boolean).join(" ").trim() ?? ...` so that it ends in `|| ("Team " + t.id)`. Unit-test an ESPN team with an empty location and nickname.
+7. **I-L2:** before inserting matchups, check that `teamIdByExternal` has both ids. If it doesn't, throw `Unmatched ESPN team id <id> in week <w>` instead of letting the insert fail with a not-null error. Unit-test it.
+
+
+## Corrections from the Devin Opus review (2026-12-08). These OVERRIDE earlier steps where they conflict.
+1. **Shrink guard (M-06):** a pure `assertNotShrinking(existingCount, newCount, { maxDropPct: 20 })`. It throws on 0 new rows or a drop of more than 20%. Use it before every replace-week write (lineups, matchups, stat lines) and before transactions. Unit-test it. On a throw, STOP and report; never override it.
+2. **Backfill is an explicit flag:** `--backfill-transactions`, run once by the owner. Don't infer "first run".
+3. **Transaction classification (M-04) comes before any backfill.** Inspect one archived `mTransactions2` payload. Classify from `transaction.type` (`WAIVER`, `FREEAGENT`, `TRADE_ACCEPT`, …) plus item types. Write the mapping as a tested pure function. Dedupe trade lifecycle records (proposal/accept/uphold) to one trade. STOP if one trade still appears more than once. Check whether period-0 (preseason) transactions need fetching.
+4. **`matchups_natural_uidx`** is an expression index. It's a guard only, never an `onConflict` target.
+5. **RPC security (M-11):** `security invoker`. Then `revoke execute on function … from public, anon, authenticated; grant execute … to service_role;`. Acceptance test: calling it with the anon key is denied. The RPC checks the lock through `seasons.year` for `stat_lines`.
+6. **Test 2:** also filter `schedule` by `matchupPeriodId === W`.
+7. **Test 4:** require transactions in most weeks that had activity, plus a "count never decreases" check. "More than 9" is too weak.
+8. **Script tests:** put `// @vitest-environment node` at the top (the config sets jsdom globally). Use `randomUUID` from `node:crypto`.
+9. **Draft picks (M-07):** upsert on `(season_id, overall_pick)`; no season-wide delete.

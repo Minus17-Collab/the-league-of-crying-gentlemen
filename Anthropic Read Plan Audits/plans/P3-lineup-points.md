@@ -49,3 +49,10 @@ A starter-sum mismatch is more than 0.01 for any team-week. That's a scoring que
    `select s.year, le.week, t.id, sum(le.points) filter (where le.is_starter) starter_sum, case when m.home_team_id=t.id then m.home_score else m.away_score end ms from lineup_entries le join teams t on t.id=le.team_id join seasons s on s.id=t.season_id join matchups m on m.season_id=s.id and m.week=le.week and t.id in (m.home_team_id,m.away_team_id) where s.year=2026 and m.is_final group by 1,2,3,m.home_team_id,m.home_score,m.away_score having abs(coalesce(sum(le.points) filter (where le.is_starter),0) - case when m.home_team_id=t.id then m.home_score else m.away_score end) > 0.01;`
 4. **Zero vs null:** a starter with no stat lines computes to 0, which looks valid. For final weeks, list starters with zero `stat_lines` rows and STOP unless they're on bye. `data_gaps` columns are `scope, description, assumption` (no `week`), so use `scope='roster'` and put the week in the description.
 5. **Make grading fail loudly:** change `compute-draft-grades` to fail (not skip) when any row of a final week has null points. `--dry-run --year` must be added; it computes in memory and prints JSON.
+
+
+## Corrections from the Devin Opus review (2026-12-08). These OVERRIDE earlier steps where they conflict.
+1. **Option A starts with a rule-coverage assert (M-05):** every 2026 `scoring_rules.stat_key` must be produced by the stat map. On 2026-12-08 there were 0 unmapped keys. STOP if any are.
+2. **Test 1 fixtures:** at least one QB, one K and one D/ST player-week. This covers `pointsOverrides["16"]` and the 0/1 defense band flags.
+3. **`compute-draft-grades --dry-run --year 2026`** must bypass the locked-only filter **in memory only**; it writes nothing.
+4. **Starters with zero stat lines:** list them and always STOP. There's no bye data source to excuse them automatically.

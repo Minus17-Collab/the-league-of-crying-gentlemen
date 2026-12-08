@@ -82,3 +82,18 @@ grep -rn "not yet implemented\|UNVERIFIED" RUNBOOK.md ROADMAP.md   # report hits
 ## Done when
 
 All 7 tests pass, the gate is green, and the dry-run output matches the expected values. You've written a summary listing the files changed, released your claims, and sent Claude an UPDATE. Nothing is committed.
+
+## Addition from the project-page integrity audit
+- In step 4, record `started_at` when `main()` begins and pass it to the final `logRun`. Today both timestamps are stamped at the same moment, so run durations always read zero.
+
+
+## Corrections from the Devin Opus review (2026-12-08). These OVERRIDE earlier steps where they conflict.
+1. **Pre-check before coding:** `select year, is_locked from seasons`. Only 2026 may be unlocked; it was on 2026-12-08. Otherwise STOP.
+2. **A stale season must fail loudly:** `pickSyncSeason` throws when more than one season is unlocked. Add the test.
+3. **Resolve the contradiction:** after fetching `mSettings` for the picked year, **assert `settings.seasonId === year`** and STOP on a mismatch. Delete the "don't add a mismatch check" sentence above.
+4. **`championshipWeek`** throws (STOP) if `playoff_matchup_period_length` isn't 1. Matchup and scoring periods only coincide at 1 (M-12).
+5. **Test 7 is circular** (the old flags came from the same logic). Also check that, in each locked season, the winner of the flagged game is the team with `final_rank = 1`.
+6. **Exit codes:** exit non-zero **only** when the matchups step fails, and never continue to rosters after a matchups failure. On `partial`, exit 0 so `compute-records` and the rebuild still run, but send a separate Discord "partial" notice (`if: always()` step reading a `SYNC_STATUS` written to `$GITHUB_ENV`).
+7. **Dry-run guard at the fetch layer:** the `global.fetch` passed to `createClient` rejects any non-GET/HEAD request to `SUPABASE_URL`. That's simpler and safer than proxying the query builder. Unit-test it.
+8. **Expected values:** "5 matchups per week" is true for regular weeks only. In playoff weeks, take the expected counts from the DB.
+9. **F-12 archive (the repo is PUBLIC):** before uploading the artifact, strip `members` and `teams[].owners` from archived payloads. Or skip the upload and ask the owner where archives should live. STOP if unsure.
