@@ -14,6 +14,7 @@
  */
 
 import { createClient } from "@/lib/supabase/public";
+import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 
 export interface Manager {
   franchiseId: string;
@@ -524,54 +525,68 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
   const teamIds = teams.map((t) => t.id);
   const seasonIds = [...new Set(teams.map((t) => t.season_id))];
 
-  const [
-    { data: seasons, error: seasonsErr },
-    { data: lineupEntries, error: lineupErr },
-    { data: matchups, error: matchupsErr },
-    { data: draftPicks, error: draftPicksErr },
-  ] = await Promise.all([
-    supabase.from("seasons").select("id, year").in("id", seasonIds),
-    supabase
-      .from("lineup_entries")
-      .select("player_id, team_id, points, is_starter")
-      .in("team_id", teamIds),
-    supabase
-      .from("matchups")
-      .select("home_team_id, away_team_id, home_score, away_score, is_playoff")
-      .eq("is_playoff", true)
-      .in("season_id", seasonIds),
-    supabase
-      .from("draft_picks")
-      .select("id, season_id, round, overall_pick, player_id, team_id")
-      .in("team_id", teamIds),
-  ]);
+  // lineup_entries alone passes 1,000 rows for a four-season manager, so
+  // every growing table is read through fetchAllRows (see I-02).
+  const [{ data: seasons, error: seasonsErr }, lineupEntries, matchups, draftPicks] =
+    await Promise.all([
+      supabase.from("seasons").select("id, year").in("id", seasonIds),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("lineup_entries")
+          .select("player_id, team_id, points, is_starter")
+          .in("team_id", teamIds)
+          .order("id")
+          .range(from, to),
+      ),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("matchups")
+          .select("home_team_id, away_team_id, home_score, away_score, is_playoff")
+          .eq("is_playoff", true)
+          .in("season_id", seasonIds)
+          .order("id")
+          .range(from, to),
+      ),
+      fetchAllRows((from, to) =>
+        supabase
+          .from("draft_picks")
+          .select("id, season_id, round, overall_pick, player_id, team_id")
+          .in("team_id", teamIds)
+          .order("id")
+          .range(from, to),
+      ),
+    ]);
   if (seasonsErr) throw seasonsErr;
-  if (lineupErr) throw lineupErr;
-  if (matchupsErr) throw matchupsErr;
-  if (draftPicksErr) throw draftPicksErr;
 
   const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
 
   const playerIds = [
     ...new Set([
-      ...(lineupEntries ?? []).map((e) => e.player_id),
-      ...(draftPicks ?? []).map((p) => p.player_id).filter((id): id is string => id != null),
+      ...lineupEntries.map((e) => e.player_id),
+      ...draftPicks.map((p) => p.player_id).filter((id): id is string => id != null),
     ]),
   ];
-  const { data: players, error: playersErr } = await supabase
-    .from("players")
-    .select("id, full_name, position")
-    .in("id", playerIds.length > 0 ? playerIds : [""]);
-  if (playersErr) throw playersErr;
-  const playerById = new Map((players ?? []).map((p) => [p.id, p]));
+  // Chunked so hundreds of ids never build an over-long request URL.
+  const players = await fetchAllRowsIn(playerIds, (ids, from, to) =>
+    supabase
+      .from("players")
+      .select("id, full_name, position")
+      .in("id", ids)
+      .order("id")
+      .range(from, to),
+  );
+  const playerById = new Map(players.map((p) => [p.id, p]));
 
-  const draftPickIds = (draftPicks ?? []).map((p) => p.id);
-  const { data: grades, error: gradesErr } = await supabase
-    .from("draft_pick_grades")
-    .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, reach_value, draft_night_grade")
-    .in("draft_pick_id", draftPickIds.length > 0 ? draftPickIds : [""]);
-  if (gradesErr) throw gradesErr;
-  const gradeByPickId = new Map((grades ?? []).map((g) => [g.draft_pick_id, g]));
+  const draftPickIds = draftPicks.map((p) => p.id);
+  const grades = await fetchAllRowsIn(draftPickIds, (ids, from, to) =>
+    supabase
+      .from("draft_pick_grades")
+      .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, reach_value, draft_night_grade")
+      .in("draft_pick_id", ids)
+      .order("draft_pick_id")
+      .range(from, to),
+  );
+  const gradeByPickId = new Map(grades.map((g) => [g.draft_pick_id, g]));
 
   const seasonTrend: ManagerSeasonPoint[] = teams
     .map((t) => ({
@@ -602,7 +617,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
 
   // Playoff wins
   const teamIdSet = new Set(teamIds);
-  const playoffWins = (matchups ?? []).filter((m) => {
+  const playoffWins = matchups.filter((m) => {
     const homeIsUs = teamIdSet.has(m.home_team_id);
     const awayIsUs = teamIdSet.has(m.away_team_id);
     if (!homeIsUs && !awayIsUs) return false;
@@ -612,12 +627,12 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
   }).length;
 
   // Roster turnover + strongest position + top scorers
-  const uniquePlayersRostered = new Set((lineupEntries ?? []).map((e) => e.player_id)).size;
+  const uniquePlayersRostered = new Set(lineupEntries.map((e) => e.player_id)).size;
 
   const pointsByPosition = new Map<string, number>();
   const pointsByPlayer = new Map<string, number>();
   const seasonsByPlayer = new Map<string, Set<number>>();
-  for (const entry of lineupEntries ?? []) {
+  for (const entry of lineupEntries) {
     if (entry.points == null) continue;
     const player = playerById.get(entry.player_id);
     if (player) {
@@ -653,12 +668,14 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
         seasons: [...(seasonsByPlayer.get(playerId) ?? [])].sort((a, b) => a - b),
       };
     })
-    .sort((a, b) => b.totalPoints - a.totalPoints)
+    // Explicit tiebreak by name: rows are read in id order, so input order
+    // carries no meaning (I-02).
+    .sort((a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name))
     .slice(0, 5);
 
   const startsByPlayer = new Map<string, number>();
   const seasonsStartedByPlayer = new Map<string, Set<number>>();
-  for (const entry of lineupEntries ?? []) {
+  for (const entry of lineupEntries) {
     if (!entry.is_starter) continue;
     startsByPlayer.set(entry.player_id, (startsByPlayer.get(entry.player_id) ?? 0) + 1);
     const year = yearBySeasonId.get(teams.find((t) => t.id === entry.team_id)?.season_id ?? "");
@@ -668,8 +685,11 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
       seasonsStartedByPlayer.set(entry.player_id, set);
     }
   }
-  const favoritePlayerEntry = [...startsByPlayer.entries()]
-    .sort((a, b) => b[1] - a[1])[0];
+  const favoritePlayerEntry = [...startsByPlayer.entries()].sort(
+    (a, b) =>
+      b[1] - a[1] ||
+      (playerById.get(a[0])?.full_name ?? "").localeCompare(playerById.get(b[0])?.full_name ?? ""),
+  )[0];
   const favoritePlayer = favoritePlayerEntry
     ? (() => {
         const [playerId, starts] = favoritePlayerEntry;
@@ -685,11 +705,11 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
     : null;
 
   // #1 overall picks
-  const numberOneOverallPicks = (draftPicks ?? []).filter((p) => p.overall_pick === 1).length;
+  const numberOneOverallPicks = draftPicks.filter((p) => p.overall_pick === 1).length;
 
   // Best draft picks by VOE (Regrade), falling back to Draft Night Grade
   // context alongside it — see draft_pick_grades comment above.
-  const bestDraftPicks: ManagerDraftPick[] = (draftPicks ?? [])
+  const bestDraftPicks: ManagerDraftPick[] = draftPicks
     .map((pick) => {
       const grade = gradeByPickId.get(pick.id);
       const player = pick.player_id ? playerById.get(pick.player_id) : null;
@@ -708,10 +728,10 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
       };
     })
     .filter((p) => p.voe != null)
-    .sort((a, b) => (b.voe ?? 0) - (a.voe ?? 0))
+    .sort((a, b) => (b.voe ?? 0) - (a.voe ?? 0) || a.year - b.year || a.overallPick - b.overallPick)
     .slice(0, 5);
 
-  const draftPicksWithGrades: ManagerDraftPick[] = (draftPicks ?? []).map((pick) => {
+  const draftPicksWithGrades: ManagerDraftPick[] = draftPicks.map((pick) => {
     const grade = gradeByPickId.get(pick.id);
     const player = pick.player_id ? playerById.get(pick.player_id) : null;
     return {
@@ -730,7 +750,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
   });
   const worstDraftPicks: ManagerDraftPick[] = draftPicksWithGrades
     .filter((p) => p.voe != null)
-    .sort((a, b) => (a.voe ?? 0) - (b.voe ?? 0))
+    .sort((a, b) => (a.voe ?? 0) - (b.voe ?? 0) || a.year - b.year || a.overallPick - b.overallPick)
     .slice(0, 5);
 
   // Rivalries: reuses the same regular-season, non-2023 matchup data as
@@ -750,7 +770,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
           pointsAgainst: cell.pointsAgainst,
           games: cell.wins + cell.losses + cell.ties,
         }))
-        .sort((a, b) => b.games - a.games)
+        .sort((a, b) => b.games - a.games || b.wins - a.wins || a.opponentName.localeCompare(b.opponentName))
     : [];
 
   return {
@@ -811,21 +831,25 @@ export interface HeadToHeadRow {
  * every matchup in the current week, every week, until the season ends. */
 export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
   const supabase = createClient();
+  // All-time regular-season matchups grow ~70 a season, so page them.
   const [
-    { data: matchups, error: matchupsErr },
+    matchups,
     { data: teams, error: teamsErr },
     { data: seasons, error: seasonsErr },
     { data: franchises, error: franchisesErr },
   ] = await Promise.all([
-    supabase
-      .from("matchups")
-      .select("home_team_id, away_team_id, home_score, away_score, is_playoff, is_final, season_id")
-      .eq("is_playoff", false),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("matchups")
+        .select("home_team_id, away_team_id, home_score, away_score, is_playoff, is_final, season_id")
+        .eq("is_playoff", false)
+        .order("id")
+        .range(from, to),
+    ),
     supabase.from("teams").select("id, franchise_id, season_id"),
     supabase.from("seasons").select("id, year"),
     supabase.from("franchises").select("id, display_name, retired_season"),
   ]);
-  if (matchupsErr) throw matchupsErr;
   if (teamsErr) throw teamsErr;
   if (seasonsErr) throw seasonsErr;
   if (franchisesErr) throw franchisesErr;
@@ -837,36 +861,32 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
 
   const rows = new Map<string, HeadToHeadRow>();
   function ensureRow(franchiseId: string): HeadToHeadRow {
-    if (!rows.has(franchiseId)) {
-      rows.set(franchiseId, {
-        franchiseId,
-        managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
-        isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
-        matchups: 0,
-        totalWins: 0,
-        totalLosses: 0,
-        totalTies: 0,
-        pointsFor: 0,
-        pointsAgainst: 0,
-        cells: new Map<string, HeadToHeadCell>(),
-      });
-    }
-    return rows.get(franchiseId)!;
+    const existing = rows.get(franchiseId);
+    if (existing) return existing;
+    const created: HeadToHeadRow = {
+      franchiseId,
+      managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
+      isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
+      matchups: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalTies: 0,
+      pointsFor: 0,
+      pointsAgainst: 0,
+      cells: new Map<string, HeadToHeadCell>(),
+    };
+    rows.set(franchiseId, created);
+    return created;
   }
   function ensureCell(row: HeadToHeadRow, opponentId: string): HeadToHeadCell {
-    if (!row.cells.has(opponentId)) {
-      row.cells.set(opponentId, {
-        wins: 0,
-        losses: 0,
-        ties: 0,
-        pointsFor: 0,
-        pointsAgainst: 0,
-      });
-    }
-    return row.cells.get(opponentId)!;
+    const existing = row.cells.get(opponentId);
+    if (existing) return existing;
+    const created: HeadToHeadCell = { wins: 0, losses: 0, ties: 0, pointsFor: 0, pointsAgainst: 0 };
+    row.cells.set(opponentId, created);
+    return created;
   }
 
-  for (const m of matchups ?? []) {
+  for (const m of matchups) {
     const year = yearBySeasonId.get(m.season_id);
     if (year === 2023) continue;
     const homeId = franchiseByTeamId.get(m.home_team_id);
@@ -936,39 +956,52 @@ export interface DraftBoardPick {
  * than filtering them out. */
 export async function getDraftBoard(): Promise<DraftBoardPick[]> {
   const supabase = createClient();
+  // draft_picks, players and draft_pick_grades all grow every season, so they
+  // are paged past the 1,000-row cap (see I-02).
   const [
     { data: seasons, error: seasonsErr },
-    { data: picks, error: picksErr },
-    { data: players, error: playersErr },
+    picks,
+    players,
     { data: franchises, error: franchisesErr },
     { data: teams, error: teamsErr },
   ] = await Promise.all([
     supabase.from("seasons").select("id, year"),
-    supabase
-      .from("draft_picks")
-      .select("id, season_id, round, pick_in_round, overall_pick, team_id, player_id, keeper"),
-    supabase.from("players").select("id, full_name, position, nfl_team"),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("draft_picks")
+        .select("id, season_id, round, pick_in_round, overall_pick, team_id, player_id, keeper")
+        .order("id")
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("players")
+        .select("id, full_name, position, nfl_team")
+        .order("id")
+        .range(from, to),
+    ),
     supabase.from("franchises").select("id, display_name"),
     supabase.from("teams").select("id, franchise_id, season_id"),
   ]);
   if (seasonsErr) throw seasonsErr;
-  if (picksErr) throw picksErr;
-  if (playersErr) throw playersErr;
   if (franchisesErr) throw franchisesErr;
   if (teamsErr) throw teamsErr;
 
   const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
-  const playerById = new Map((players ?? []).map((p) => [p.id, p]));
+  const playerById = new Map(players.map((p) => [p.id, p]));
   const nameByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.display_name]));
   const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
 
-  const { data: grades, error: gradesErr } = await supabase
-    .from("draft_pick_grades")
-    .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, draft_night_grade");
-  if (gradesErr) throw gradesErr;
-  const gradeByPickId = new Map((grades ?? []).map((g) => [g.draft_pick_id, g]));
+  const grades = await fetchAllRows((from, to) =>
+    supabase
+      .from("draft_pick_grades")
+      .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, draft_night_grade")
+      .order("draft_pick_id")
+      .range(from, to),
+  );
+  const gradeByPickId = new Map(grades.map((g) => [g.draft_pick_id, g]));
 
-  return (picks ?? [])
+  return picks
     .map((p) => {
       const player = p.player_id ? playerById.get(p.player_id) : null;
       const franchiseId = franchiseByTeamId.get(p.team_id) ?? "";

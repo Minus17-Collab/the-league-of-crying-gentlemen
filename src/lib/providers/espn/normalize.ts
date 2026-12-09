@@ -58,23 +58,27 @@ export function normalizeMatchups(
   league: EspnLeagueResponse,
   year: number,
 ): NormalizedMatchup[] {
-  const matchups = league.schedule
-    .filter((m) => m.home?.teamId !== undefined && m.away?.teamId !== undefined)
-    .map((m) => {
-      const playoffBracket = mapEspnPlayoffTier(m.playoffTierType);
-      return {
+  const matchups = league.schedule.flatMap((m): NormalizedMatchup[] => {
+    // Byes have no away team; skip them (narrowing instead of `!`).
+    const homeTeamId = m.home?.teamId;
+    const awayTeamId = m.away?.teamId;
+    if (homeTeamId === undefined || awayTeamId === undefined) return [];
+    const playoffBracket = mapEspnPlayoffTier(m.playoffTierType);
+    return [
+      {
         year,
         week: m.matchupPeriodId,
-        homeExternalTeamId: String(m.home!.teamId),
-        awayExternalTeamId: String(m.away!.teamId),
+        homeExternalTeamId: String(homeTeamId),
+        awayExternalTeamId: String(awayTeamId),
         homeScore: m.home?.totalPoints ?? null,
         awayScore: m.away?.totalPoints ?? null,
         isPlayoff: playoffBracket !== null,
         isChampionship: false,
         isFinal: m.winner !== undefined && m.winner !== "UNDECIDED",
         playoffBracket,
-      };
-    });
+      },
+    ];
+  });
 
   // The championship is the single remaining "winners" bracket game, in
   // the last week any "winners" bracket game was played that season.

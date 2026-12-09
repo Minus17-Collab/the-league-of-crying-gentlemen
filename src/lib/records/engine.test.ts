@@ -174,7 +174,8 @@ describe("seasonAllPlayLuck", () => {
       game({ franchiseId: "c", week: 2, points: 90, opponentFranchiseId: "a", opponentPoints: 50 }),
     ];
     const luck = seasonAllPlayLuck(games);
-    const a = luck.find((l) => l.franchiseId === "a")!;
+    const a = luck.find((l) => l.franchiseId === "a");
+    if (!a) throw new Error("expected a luck row for franchise a");
     expect(a.wouldBeWins).toBeCloseTo(1.0 + 0.0, 5); // week1: 1.0, week2: 0.0
     // a's actual record: week1 win (beat b head-to-head), week2 loss (lost to c) -> 1 actual win
     expect(a.actualWins).toBe(1);
@@ -204,7 +205,8 @@ describe("seasonAllPlayLuck", () => {
       game({ franchiseId: "d", seasonYear: 2024, week: 1, points: 190, opponentFranchiseId: "c", opponentPoints: 200 }),
     ];
     const luck = seasonAllPlayLuck(games);
-    const a = luck.find((l) => l.franchiseId === "a")!;
+    const a = luck.find((l) => l.franchiseId === "a");
+    if (!a) throw new Error("expected a luck row for franchise a");
     // a beats only b (beatCount 1 of 3 possible) -> would-be wins 1/3.
     expect(a.wouldBeWins).toBeCloseTo(1 / 3, 5);
     expect(a.actualWins).toBe(1);

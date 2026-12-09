@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { Database } from "./database.types";
+import { getPublicEnv } from "@/lib/env";
 
 /**
  * Server-side Supabase client for use in Server Components and Route
@@ -8,11 +9,12 @@ import type { Database } from "./database.types";
  * cookies. Never use this for privileged writes — use service-role.ts.
  */
 export async function createClient() {
+  const env = getPublicEnv();
   const cookieStore = await cookies();
 
   return createServerClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     {
       cookies: {
         getAll() {
