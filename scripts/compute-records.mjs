@@ -317,6 +317,24 @@ const DEFINITIONS = [
   { key: "franchise_injury_approx_starts", title: "Approximate Injury/Bye Starts", description: "APPROXIMATION: weeks a manager started a player who scored exactly 0. No injury/bye/status field exists in this schema, so this cannot distinguish an injured/bye starter from a healthy player who scored 0 — false positives are expected. See data_gaps.", scope: "season", direction: "desc" },
 ];
 
+// PostgREST caps responses at 1000 rows. Page every read that can grow
+// past that (matchups, transactions, lineup_entries) with .range(),
+// ordered on a unique column so pages are stable, and stop only on an
+// empty page.
+async function fetchAllRows(query, orderBy) {
+  const rows = [];
+  const pageSize = 1000;
+  let from = 0;
+  for (;;) {
+    const { data, error } = await query.order(orderBy).range(from, from + pageSize - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length === 0) break;
+    from += pageSize;
+  }
+  return rows;
+}
+
 async function loadLeagueId() {
   const { data, error } = await supabase.from("leagues").select("id, name").limit(1);
   if (error) throw error;
@@ -369,11 +387,13 @@ async function loadTeamWeekResults(seasons) {
   if (teamsErr) throw teamsErr;
   const franchiseIdByTeamId = new Map(teams.map((t) => [t.id, t.franchise_id]));
 
-  const { data: matchups, error: matchupsErr } = await supabase
-    .from("matchups")
-    .select("week, home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_final")
-    .in("season_id", seasonIds);
-  if (matchupsErr) throw matchupsErr;
+  const matchups = await fetchAllRows(
+    supabase
+      .from("matchups")
+      .select("week, home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_final")
+      .in("season_id", seasonIds),
+    "id",
+  );
 
   const results = [];
   let skippedConsolation = 0;
@@ -582,13 +602,15 @@ async function recordDataGap(scope, description, assumption) {
 
 async function computeTransactionActivity(defIds, seasons) {
   const seasonIds = seasons.map((s) => s.id);
-  const { data: transactions, error } = await supabase
-    .from("transactions")
-    .select("season_id, team_id")
-    .in("season_id", seasonIds);
-  if (error) throw error;
+  const transactions = await fetchAllRows(
+    supabase
+      .from("transactions")
+      .select("season_id, team_id")
+      .in("season_id", seasonIds),
+    "id",
+  );
 
-  if (!transactions || transactions.length === 0) {
+  if (transactions.length === 0) {
     await recordDataGap(
       "roster",
       "Roster transaction history (add/drop/trade/waiver) is unavailable for this league. " +
@@ -639,16 +661,18 @@ async function computeInjuryApproximation(defIds, seasons) {
   const seasonIdByTeamId = new Map(teams.map((t) => [t.id, t.season_id]));
   const teamIds = teams.map((t) => t.id);
 
-  const { data: entries, error: entriesErr } = await supabase
-    .from("lineup_entries")
-    .select("team_id, week, is_starter, points")
-    .in("team_id", teamIds.length > 0 ? teamIds : [""])
-    .eq("is_starter", true)
-    .eq("points", 0);
-  if (entriesErr) throw entriesErr;
+  const entries = await fetchAllRows(
+    supabase
+      .from("lineup_entries")
+      .select("team_id, week, is_starter, points")
+      .in("team_id", teamIds.length > 0 ? teamIds : ["00000000-0000-0000-0000-000000000000"])
+      .eq("is_starter", true)
+      .eq("points", 0),
+    "id",
+  );
 
   const counts = new Map(); // franchiseId|year -> count
-  for (const e of entries ?? []) {
+  for (const e of entries) {
     const franchiseId = franchiseIdByTeamId.get(e.team_id);
     const year = yearBySeasonId.get(seasonIdByTeamId.get(e.team_id));
     if (!franchiseId || year == null) continue;
