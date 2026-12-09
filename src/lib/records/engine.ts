@@ -193,17 +193,20 @@ function longestStreaksPerFranchise(
         type === "win" ? game.points > game.opponentPoints : game.points < game.opponentPoints;
 
       if (matches) {
-        if (currentLength === 0) currentStart = game;
+        // A streak always starts at its first matching game, so the start is
+        // `game` itself when no streak is running (no `!` needed).
+        const start: TeamWeekResult = currentLength === 0 || currentStart === null ? game : currentStart;
+        currentStart = start;
         currentLength += 1;
         if (!best || currentLength > best.length) {
           best = {
             franchiseId,
             length: currentLength,
-            startSeasonYear: currentStart!.seasonYear,
-            startWeek: currentStart!.week,
+            startSeasonYear: start.seasonYear,
+            startWeek: start.week,
             endSeasonYear: game.seasonYear,
             endWeek: game.week,
-            crossSeason: currentStart!.seasonYear !== game.seasonYear,
+            crossSeason: start.seasonYear !== game.seasonYear,
           };
         }
       } else {

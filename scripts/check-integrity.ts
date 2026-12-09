@@ -54,7 +54,7 @@ async function main(): Promise<number> {
       supabase.from("seasons").select("id, year, is_locked, regular_weeks").order("id").range(from, to),
     ),
     fetchAllRows((from, to) =>
-      supabase.from("teams").select("id, season_id, franchise_id").order("id").range(from, to),
+      supabase.from("teams").select("id, season_id, franchise_id, name").order("id").range(from, to),
     ),
     fetchAllRows((from, to) =>
       supabase.from("franchises").select("id, display_name, espn_owner_ids").order("id").range(from, to),
@@ -128,7 +128,8 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (err: unknown) => {
-    console.error(err);
+    // A config or network problem: print the message, not a stack trace.
+    console.error(`check-integrity failed: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   },
 );

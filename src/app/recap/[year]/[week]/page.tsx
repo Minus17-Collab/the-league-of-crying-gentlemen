@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSeasonWeeks, getWeekRecap } from "@/lib/data/league";
+import { getSeasons, getSeasonWeeks, getWeekRecap } from "@/lib/data/league";
 import { formatRecordValue } from "@/lib/records/format";
 
 export async function generateStaticParams() {
-  const years = [2024, 2025, 2026];
+  // Every season in the database except the 2023 inaugural season, which
+  // has never had recap pages. Derived from data so a new season's recaps
+  // build without a code change (audit F-15).
+  const years = (await getSeasons()).filter((year) => year !== 2023);
   const all: { year: string; week: string }[] = [];
   for (const year of years) {
     const weeks = await getSeasonWeeks(year);

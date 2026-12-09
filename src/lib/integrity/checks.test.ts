@@ -24,8 +24,8 @@ const seasons: SeasonRow[] = [
   { id: "s26", year: 2026, is_locked: false, regular_weeks: 14 },
 ];
 const teams: TeamRow[] = ["a", "b", "c", "d"].flatMap((t) => [
-  { id: `${t}25`, season_id: "s25", franchise_id: `f${t}` },
-  { id: `${t}26`, season_id: "s26", franchise_id: `f${t}` },
+  { id: `${t}25`, season_id: "s25", franchise_id: `f${t}`, name: `Team ${t.toUpperCase()}` },
+  { id: `${t}26`, season_id: "s26", franchise_id: `f${t}`, name: `Team ${t.toUpperCase()}` },
 ]);
 const franchises: FranchiseRow[] = ["a", "b", "c", "d"].map((t) => ({
   id: `f${t}`,
@@ -189,7 +189,7 @@ describe("checkLineupPointsFilled", () => {
       { team_id: "c26", week: 2, is_starter: true, points: 5 },
     ];
     expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
-      { rule: "lineup_missing", message: "2026 week 1: team c26 has no lineup rows" },
+      { rule: "lineup_missing", message: '2026 week 1: "Team C" (team c26) has no lineup rows' },
     ]);
   });
 
@@ -200,10 +200,16 @@ describe("checkLineupPointsFilled", () => {
     ]);
   });
 
+  it("falls back to the team id when the team isn't in the team list", () => {
+    const extra = [...matchups, m({ id: "u1", season_id: "s26", week: 1, home_team_id: "a26", away_team_id: "unknown" })];
+    const out = checkLineupPointsFilled(seasons, teams, extra, lineups);
+    expect(out.map((v) => v.message)).toContain("2026 week 1: team unknown has no lineup rows");
+  });
+
   it("fires when a team in a final week has no lineup rows at all", () => {
     const bad = lineups.filter((l) => !(l.team_id === "d26" && l.week === 1));
     expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
-      { rule: "lineup_missing", message: "2026 week 1: team d26 has no lineup rows" },
+      { rule: "lineup_missing", message: '2026 week 1: "Team D" (team d26) has no lineup rows' },
     ]);
   });
 });
@@ -320,7 +326,7 @@ describe("checkFranchiseGuids", () => {
 
   it("ignores a franchise that only played in locked seasons", () => {
     const retired: FranchiseRow = { id: "fz", display_name: "Z", espn_owner_ids: [] };
-    const withRetired = [...teams, { id: "z25", season_id: "s25", franchise_id: "fz" }];
+    const withRetired = [...teams, { id: "z25", season_id: "s25", franchise_id: "fz", name: "Zed" }];
     expect(checkFranchiseGuids(seasons, withRetired, [...franchises, retired])).toEqual([]);
   });
 
@@ -343,9 +349,9 @@ describe("checkFranchiseGuids", () => {
   });
 
   it("fires when a team points at a missing franchise", () => {
-    const bad = [...teams, { id: "z26", season_id: "s26", franchise_id: "gone" }];
+    const bad = [...teams, { id: "z26", season_id: "s26", franchise_id: "gone", name: "Ghost" }];
     expect(checkFranchiseGuids(seasons, bad, franchises)).toEqual([
-      { rule: "franchise_guid", message: "team z26 points at a missing franchise" },
+      { rule: "franchise_guid", message: '"Ghost" (team z26) points at a missing franchise' },
     ]);
   });
 });

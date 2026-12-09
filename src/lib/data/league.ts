@@ -861,33 +861,29 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
 
   const rows = new Map<string, HeadToHeadRow>();
   function ensureRow(franchiseId: string): HeadToHeadRow {
-    if (!rows.has(franchiseId)) {
-      rows.set(franchiseId, {
-        franchiseId,
-        managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
-        isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
-        matchups: 0,
-        totalWins: 0,
-        totalLosses: 0,
-        totalTies: 0,
-        pointsFor: 0,
-        pointsAgainst: 0,
-        cells: new Map<string, HeadToHeadCell>(),
-      });
-    }
-    return rows.get(franchiseId)!;
+    const existing = rows.get(franchiseId);
+    if (existing) return existing;
+    const created: HeadToHeadRow = {
+      franchiseId,
+      managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
+      isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
+      matchups: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalTies: 0,
+      pointsFor: 0,
+      pointsAgainst: 0,
+      cells: new Map<string, HeadToHeadCell>(),
+    };
+    rows.set(franchiseId, created);
+    return created;
   }
   function ensureCell(row: HeadToHeadRow, opponentId: string): HeadToHeadCell {
-    if (!row.cells.has(opponentId)) {
-      row.cells.set(opponentId, {
-        wins: 0,
-        losses: 0,
-        ties: 0,
-        pointsFor: 0,
-        pointsAgainst: 0,
-      });
-    }
-    return row.cells.get(opponentId)!;
+    const existing = row.cells.get(opponentId);
+    if (existing) return existing;
+    const created: HeadToHeadCell = { wins: 0, losses: 0, ties: 0, pointsFor: 0, pointsAgainst: 0 };
+    row.cells.set(opponentId, created);
+    return created;
   }
 
   for (const m of matchups) {

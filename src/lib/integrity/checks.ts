@@ -20,6 +20,8 @@ export interface TeamRow {
   id: string;
   season_id: string;
   franchise_id: string;
+  /** That season's team name, used only to make messages readable. */
+  name: string;
 }
 
 export interface FranchiseRow {
@@ -69,6 +71,14 @@ export function finalWeeks(matchups: readonly MatchupRow[]): Set<string> {
 
 export function weekKey(seasonId: string, week: number): string {
   return `${seasonId}:${week}`;
+}
+
+function teamLabel(teams: readonly TeamRow[]): (teamId: string) => string {
+  const byId = new Map(teams.map((t) => [t.id, t.name]));
+  return (teamId) => {
+    const name = byId.get(teamId);
+    return name ? `"${name}" (team ${teamId})` : `team ${teamId}`;
+  };
 }
 
 function seasonYear(seasons: readonly SeasonRow[]): (seasonId: string) => string {
@@ -175,13 +185,14 @@ export function checkLineupPointsFilled(
   // A failed roster sync for one team leaves it with no rows at all, which
   // the null-points check above can't see.
   const hasRows = new Set(lineups.map((l) => `${l.team_id}:${l.week}`));
+  const labelOf = teamLabel(teams);
   for (const m of matchups) {
     if (!done.has(weekKey(m.season_id, m.week))) continue;
     for (const teamId of [m.home_team_id, m.away_team_id]) {
       if (!hasRows.has(`${teamId}:${m.week}`)) {
         out.push({
           rule: "lineup_missing",
-          message: `${yearOf(m.season_id)} week ${m.week}: team ${teamId} has no lineup rows`,
+          message: `${yearOf(m.season_id)} week ${m.week}: ${labelOf(teamId)} has no lineup rows`,
         });
       }
     }
@@ -205,6 +216,7 @@ export function checkStarterSumsMatchScores(
 ): Violation[] {
   const yearOf = seasonYear(seasons);
   const seasonOfTeam = new Map(teams.map((t) => [t.id, t.season_id]));
+  const labelOf = teamLabel(teams);
 
   const starterSum = new Map<string, { sum: number; hasNull: boolean; rows: number }>();
   for (const l of lineups) {
@@ -235,7 +247,7 @@ export function checkStarterSumsMatchScores(
         const seasonId = seasonOfTeam.get(teamId) ?? m.season_id;
         out.push({
           rule: "starter_sum",
-          message: `${yearOf(seasonId)} week ${m.week}: team ${teamId} starters sum to ${entry.sum.toFixed(2)} but the matchup score is ${score.toFixed(2)}`,
+          message: `${yearOf(seasonId)} week ${m.week}: ${labelOf(teamId)} starters sum to ${entry.sum.toFixed(2)} but the matchup score is ${score.toFixed(2)}`,
         });
       }
     }
@@ -352,7 +364,7 @@ export function checkFranchiseGuids(
   const franchiseIds = new Set(franchises.map((f) => f.id));
   for (const t of teams) {
     if (!franchiseIds.has(t.franchise_id)) {
-      out.push({ rule: "franchise_guid", message: `team ${t.id} points at a missing franchise` });
+      out.push({ rule: "franchise_guid", message: `"${t.name}" (team ${t.id}) points at a missing franchise` });
     }
   }
   return out;

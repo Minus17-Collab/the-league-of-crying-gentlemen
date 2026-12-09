@@ -1,5 +1,6 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
+import { getPublicEnv } from "@/lib/env";
 
 /**
  * Anon Supabase client for public, session-independent reads (league
@@ -11,8 +12,9 @@ import type { Database } from "./database.types";
  * anything gated by auth.uid().
  */
 export function createClient() {
+  const env = getPublicEnv();
   return createSupabaseClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   );
 }
