@@ -17,16 +17,17 @@ const supabase = createClient(
 
 // PostgREST caps responses at 1000 rows by default — page through
 // everything so large tables (stat_lines, lineup_entries) aren't
-// silently truncated.
-async function fetchAll(builderFn) {
+// silently truncated. Pages must be ordered on a unique column or rows
+// can repeat/disappear between pages; stop only on an empty page.
+async function fetchAll(builderFn, orderBy) {
   const pageSize = 1000;
   let all = [];
   let from = 0;
   for (;;) {
-    const { data, error } = await builderFn().range(from, from + pageSize - 1);
+    const { data, error } = await builderFn().order(orderBy).range(from, from + pageSize - 1);
     if (error) throw error;
     all = all.concat(data);
-    if (data.length < pageSize) break;
+    if (data.length === 0) break;
     from += pageSize;
   }
   return all;
@@ -62,22 +63,27 @@ async function run() {
       .eq("year", year)
       .single();
 
-    const rules = await fetchAll(() =>
-      supabase
-        .from("scoring_rules")
-        .select("stat_key, points_per_unit, flat_bonus, min_value, max_value, position_filter")
-        .eq("season_id", season.id),
+    const rules = await fetchAll(
+      () =>
+        supabase
+          .from("scoring_rules")
+          .select("stat_key, points_per_unit, flat_bonus, min_value, max_value, position_filter")
+          .eq("season_id", season.id),
+      "id",
     );
 
-    const lineupEntries = await fetchAll(() =>
-      supabase
-        .from("lineup_entries")
-        .select("id, week, points, player_id, players(full_name, position), teams!inner(season_id)")
-        .eq("teams.season_id", season.id),
+    const lineupEntries = await fetchAll(
+      () =>
+        supabase
+          .from("lineup_entries")
+          .select("id, week, points, player_id, players(full_name, position), teams!inner(season_id)")
+          .eq("teams.season_id", season.id),
+      "id",
     );
 
-    const statLines = await fetchAll(() =>
-      supabase.from("stat_lines").select("player_id, week, stat_key, value").eq("year", year),
+    const statLines = await fetchAll(
+      () => supabase.from("stat_lines").select("player_id, week, stat_key, value").eq("year", year),
+      "id",
     );
 
     const linesByPlayerWeek = new Map();

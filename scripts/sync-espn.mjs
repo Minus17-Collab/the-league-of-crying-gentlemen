@@ -4,17 +4,45 @@
 //   - teams (per season, resolved to franchises by ESPN owner GUID)
 //   - matchups (current week + the two prior weeks, to absorb stat corrections)
 //   - rosters and player identity for each target week
+//   - draft picks, stat lines, and transactions
+//   - one sync_runs row describing how the run went
 //
-// It also archives the raw ESPN JSON payloads to data/espn-raw/{year}/ for
-// debugging and replay. It does not yet write stat lines or transactions.
-// It is idempotent by deleting target weeks and re-inserting (season must
-// not be locked).
+// It also archives the raw ESPN JSON payloads (member identity stripped —
+// the repo is public) to data/espn-raw/{year}/ for debugging and replay.
+// It is idempotent: matchups, lineups and stat lines are replaced per
+// (season, week) inside a single Postgres transaction via
+// sync_replace_week / sync_replace_stat_lines, and transactions and
+// draft_picks upsert on natural keys (season must not be locked). A
+// shrink guard aborts any replace that would lose >20% of existing rows.
 //
 // Run with:
 //   node --env-file=.env.local scripts/sync-espn.mjs
+//   node --env-file=.env.local scripts/sync-espn.mjs --dry-run   (reads only)
+//   node --env-file=.env.local scripts/sync-espn.mjs --out planned.json
+//       (no DB writes; writes the planned row sets as JSON — diff two
+//       runs for the idempotency check)
+//   node --env-file=.env.local scripts/sync-espn.mjs --backfill-transactions
+//       (one-time: fetch mTransactions2 for weeks 1..currentWeek instead
+//       of just the target weeks)
 
 import { createClient } from "@supabase/supabase-js";
-import { writeFile, mkdir } from "node:fs/promises";
+import { appendFile, writeFile, mkdir } from "node:fs/promises";
+import {
+  assertNotShrinking,
+  buildPlayerLinkTuples,
+  buildRunMessage,
+  buildTransactionRows,
+  championshipWeek,
+  dryRunFetch,
+  flagChampionship,
+  getTeams,
+  pickSyncSeason,
+  requireTeamId,
+  runStatus,
+  runStep,
+  sanitizeEspnPayload,
+  statRowsForWeek,
+} from "./lib/sync-helpers.mjs";
 
 const LEAGUE_ID = process.env.ESPN_LEAGUE_ID ?? "771894515";
 const ARCHIVE_DIR = "data/espn-raw";
@@ -22,6 +50,68 @@ const SWID = process.env.ESPN_SWID;
 const S2 = process.env.ESPN_S2;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+// --dry-run runs every fetch and transform and logs the counts, but writes
+// nothing: each write site below is skipped, and the Supabase client's
+// fetch rejects any non-GET/HEAD request so a missed write path throws
+// instead of writing.
+const DRY_RUN = process.argv.includes("--dry-run");
+
+// --out <file> plans every row set and writes it as JSON, with the same
+// no-write guarantee as --dry-run. Two --out runs diffed clean are the
+// idempotency check (P2 correction 3).
+const outFlagIndex = process.argv.indexOf("--out");
+const OUT_FILE = outFlagIndex >= 0 ? process.argv[outFlagIndex + 1] : null;
+if (outFlagIndex >= 0 && (!OUT_FILE || OUT_FILE.startsWith("--"))) {
+  console.error("--out requires a file path.");
+  process.exit(1);
+}
+const NO_WRITE = DRY_RUN || OUT_FILE !== null;
+const MODE = DRY_RUN ? "[dry-run]" : OUT_FILE ? "[out]" : null;
+
+// --backfill-transactions fetches mTransactions2 for every week
+// 1..currentWeek instead of only the target weeks. One-time owner run
+// (P2 owner decision); the (season_id, external_id) upsert makes it
+// safe to re-run.
+const BACKFILL_TRANSACTIONS = process.argv.includes("--backfill-transactions");
+
+// Row sets collected for --out. Keyed by table; serialized with sorted
+// keys/rows so two runs byte-diff cleanly.
+const plannedWrites = {
+  teams: [],
+  matchups: [],
+  lineup_entries: [],
+  stat_lines: [],
+  draft_picks: [],
+  transactions: [],
+  team_records: [],
+};
+
+function recordPlanned(table, rows) {
+  if (OUT_FILE) plannedWrites[table].push(...rows);
+}
+
+function sortDeep(value) {
+  if (Array.isArray(value)) return value.map(sortDeep);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, sortDeep(v)]),
+    );
+  }
+  return value;
+}
+
+async function writePlanned(file) {
+  const sorted = {};
+  for (const [table, rows] of Object.entries(plannedWrites)) {
+    sorted[table] = rows
+      .map((r) => sortDeep(r))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }
+  await writeFile(file, JSON.stringify(sorted, null, 2));
+}
 
 // Both ESPN and Supabase occasionally return a bare gateway timeout (502/503/504)
 // under load. Neither is a code bug, but a single blip shouldn't fail the whole
@@ -51,7 +141,9 @@ async function fetchWithRetry(url, options) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
-  global: { fetch: fetchWithRetry },
+  global: {
+    fetch: NO_WRITE && SUPABASE_URL ? dryRunFetch(SUPABASE_URL, fetchWithRetry) : fetchWithRetry,
+  },
 });
 
 const BASE_URL = "https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl";
@@ -151,10 +243,11 @@ function mapStatKey(id) {
 }
 
 async function archive(year, name, data) {
+  if (NO_WRITE) return;
   const dir = `${ARCHIVE_DIR}/${year}`;
   await mkdir(dir, { recursive: true });
   const file = `${dir}/${new Date().toISOString().replace(/[:.]/g, "-")}-${name}.json`;
-  await writeFile(file, JSON.stringify(data, null, 2));
+  await writeFile(file, JSON.stringify(sanitizeEspnPayload(data), null, 2));
 }
 
 function headers() {
@@ -187,20 +280,6 @@ function unwrapHistory(raw) {
   return raw;
 }
 
-function getTeams(league) {
-  return (league.teams ?? []).map((t) => ({
-    externalTeamId: String(t.id),
-    name:
-      t.name ??
-      [t.location, t.nickname].filter(Boolean).join(" ").trim() ??
-      `Team ${t.id}`,
-    abbreviation: t.abbrev ?? null,
-    logoUrl: t.logo ?? null,
-    owners: Array.isArray(t.owners) ? t.owners : [],
-    draftDayProjectedRank: t.draftDayProjectedRank ?? null,
-  }));
-}
-
 function mapPlayoffTier(tierType) {
   switch (tierType) {
     case "WINNERS_BRACKET":
@@ -215,7 +294,7 @@ function mapPlayoffTier(tierType) {
   }
 }
 
-function getMatchups(league) {
+function getMatchups(league, champWeek) {
   const out = (league.schedule ?? [])
     .filter((m) => m.home?.teamId !== undefined && m.away?.teamId !== undefined)
     .map((m) => ({
@@ -229,22 +308,15 @@ function getMatchups(league) {
       isFinal: m.winner !== undefined && m.winner !== "UNDECIDED",
     }));
 
-  const lastWinnersWeek = Math.max(
-    -Infinity,
-    ...out.filter((m) => m.playoffBracket === "winners").map((m) => m.week),
-  );
-  for (const m of out) {
-    if (m.playoffBracket === "winners" && m.week === lastWinnersWeek) {
-      m.isChampionship = true;
-    } else {
-      m.isChampionship = false;
-    }
-  }
-  return out;
+  return flagChampionship(out, champWeek);
 }
 
 function fmtIso() {
   return new Date().toISOString();
+}
+
+function logWrite(message) {
+  console.log(`${MODE ? `${MODE} skipped write:` : "Wrote"} ${message}`);
 }
 
 async function espnForWeek(year, week, view) {
@@ -271,6 +343,7 @@ function pointsFromEntry(entry, week) {
 
 async function syncRosters(seasonId, year, weeks, teamIdByExternal) {
   const seasonTeamIds = [...teamIdByExternal.values()];
+  let totalEntries = 0;
 
   for (const week of weeks) {
     const league = await espnForWeek(year, week, "mRoster");
@@ -310,34 +383,40 @@ async function syncRosters(seasonId, year, weeks, teamIdByExternal) {
         if (ext) playerByExternal.set(ext.external_id, p.id);
       }
 
-      const playersToInsert = missingIds.map((id) => {
-        const entry = teamRosters
-          .flatMap((t) => t.entries)
-          .find((e) => e.playerId === id);
-        return {
-          full_name: entry?.fullName ?? `Player ${id}`,
-          position: mapPosition(entry?.positionId),
-          nfl_team: entry?.proTeamId !== null ? String(entry.proTeamId) : null,
-        };
-      });
+      // Player UUIDs are generated inside the tuples so players <->
+      // player_external_ids pair explicitly, never by insert-return
+      // ordering (F-10).
+      const tuples = buildPlayerLinkTuples(
+        missingIds,
+        teamRosters.flatMap((t) => t.entries).map((e) => ({
+          playerId: e.playerId,
+          fullName: e.fullName,
+          position: mapPosition(e.positionId),
+          nflTeam: e.proTeamId != null ? String(e.proTeamId) : null,
+        })),
+      );
 
-      if (playersToInsert.length > 0) {
-        const { data: insertedPlayers, error: insertErr } = await supabase
-          .from("players")
-          .insert(playersToInsert)
-          .select("id, full_name");
-        if (insertErr) throw insertErr;
+      if (tuples.length > 0) {
+        if (!NO_WRITE) {
+          const { error: insertErr } = await supabase
+            .from("players")
+            .insert(tuples.map((t) => t.row));
+          if (insertErr) throw insertErr;
 
-        const extToInsert = (insertedPlayers ?? []).map((p, i) => ({
-          player_id: p.id,
-          provider: "espn",
-          external_id: missingIds[i],
-        }));
-        const { error: extInsertErr } = await supabase.from("player_external_ids").insert(extToInsert);
-        if (extInsertErr) throw extInsertErr;
+          const { error: extInsertErr } = await supabase
+            .from("player_external_ids")
+            .insert(
+              tuples.map((t) => ({
+                player_id: t.id,
+                provider: "espn",
+                external_id: t.externalId,
+              })),
+            );
+          if (extInsertErr) throw extInsertErr;
+        }
 
-        for (let i = 0; i < (insertedPlayers ?? []).length; i++) {
-          playerByExternal.set(missingIds[i], insertedPlayers[i].id);
+        for (const t of tuples) {
+          playerByExternal.set(t.externalId, t.id);
         }
       }
 
@@ -345,14 +424,6 @@ async function syncRosters(seasonId, year, weeks, teamIdByExternal) {
         playerByExternal.set(r.external_id, r.player_id);
       }
     }
-
-    // Wipe and re-insert this week's lineup entries for the season's teams.
-    const { error: deleteErr } = await supabase
-      .from("lineup_entries")
-      .delete()
-      .in("team_id", seasonTeamIds)
-      .eq("week", week);
-    if (deleteErr) throw deleteErr;
 
     const lineupInserts = [];
     for (const t of teamRosters) {
@@ -380,89 +451,119 @@ async function syncRosters(seasonId, year, weeks, teamIdByExternal) {
       }
     }
 
-    if (lineupInserts.length > 0) {
-      const { error: insertErr } = await supabase.from("lineup_entries").insert(lineupInserts);
-      if (insertErr) throw insertErr;
+    // Replace this week's lineup entries atomically (delete + insert in
+    // one transaction via sync_replace_week), but only if the new set
+    // isn't suspiciously smaller than what's stored (M-06).
+    const { count: existingLineups, error: lineupCountErr } = await supabase
+      .from("lineup_entries")
+      .select("id", { count: "exact", head: true })
+      .in("team_id", seasonTeamIds)
+      .eq("week", week);
+    if (lineupCountErr) throw lineupCountErr;
+    assertNotShrinking(existingLineups ?? 0, lineupInserts.length, {
+      label: `lineup_entries week ${week}`,
+    });
+
+    recordPlanned("lineup_entries", lineupInserts);
+    if (!NO_WRITE) {
+      const { error: rpcErr } = await supabase.rpc("sync_replace_week", {
+        p_season: seasonId,
+        p_week: week,
+        p_lineups: lineupInserts,
+      });
+      if (rpcErr) throw rpcErr;
     }
 
-    console.log(`Ingested ${lineupInserts.length} lineup entries for week ${week}.`);
+    totalEntries += lineupInserts.length;
+    logWrite(`${lineupInserts.length} lineup entries for week ${week}`);
   }
-}
-
-function allBoxscoreRosterEntries(league) {
-  return (league.schedule ?? []).flatMap((m) => [
-    ...(m.home?.rosterForCurrentScoringPeriod?.entries ?? []),
-    ...(m.away?.rosterForCurrentScoringPeriod?.entries ?? []),
-  ]);
+  return totalEntries;
 }
 
 async function syncStatLines(seasonId, year, weeks) {
-  const league = await espn(year, ["mBoxscore"], false);
-  await archive(year, "boxscore", league);
+  let totalRows = 0;
 
-  const statsByWeek = new Map();
+  // mBoxscore only serves the requested scoringPeriodId, so fetch it per
+  // week — a single fetch means prior weeks' stat corrections never
+  // arrive (F-04).
   for (const week of weeks) {
-    statsByWeek.set(week, new Map());
-  }
+    const league = await espnForWeek(year, week, "mBoxscore");
+    await archive(year, `boxscore-week-${week}`, league);
 
-  const seenExternalIds = new Set();
-  for (const entry of allBoxscoreRosterEntries(league)) {
-    const player = entry.playerPoolEntry?.player;
-    if (!player) continue;
-    const playerId = String(entry.playerId);
-    const weekStats = player.stats?.find((s) => weeks.includes(s.scoringPeriodId) && s.statSourceId === 0);
-    if (!weekStats) continue;
+    const weekRows = statRowsForWeek(league, week);
 
-    seenExternalIds.add(playerId);
-    const map = statsByWeek.get(weekStats.scoringPeriodId);
-    if (!map) continue;
-    map.set(playerId, { externalId: playerId, stats: weekStats.stats, appliedTotal: weekStats.appliedTotal });
-  }
+    const statRows = [];
+    if (weekRows.length > 0) {
+      const { data: existingIds, error: idErr } = await supabase
+        .from("player_external_ids")
+        .select("player_id, external_id")
+        .eq("provider", "espn")
+        .in("external_id", [...new Set(weekRows.map((r) => r.externalId))]);
+      if (idErr) throw idErr;
+      const playerByExternal = new Map(
+        (existingIds ?? []).map((r) => [r.external_id, r.player_id]),
+      );
 
-  if (seenExternalIds.size === 0) {
-    console.log(`No actual stat lines available for weeks ${weeks.join(", ")} yet.`);
-    return;
-  }
-
-  const { data: existingIds, error: idErr } = await supabase
-    .from("player_external_ids")
-    .select("player_id, external_id")
-    .eq("provider", "espn")
-    .in("external_id", [...seenExternalIds]);
-  if (idErr) throw idErr;
-  const playerByExternal = new Map((existingIds ?? []).map((r) => [r.external_id, r.player_id]));
-
-  const statInserts = [];
-  for (const [week, map] of statsByWeek) {
-    for (const row of map.values()) {
-      const playerId = playerByExternal.get(row.externalId);
-      if (!playerId) {
-        console.warn(`No player_id for ESPN id ${row.externalId} during stat line sync.`);
-        continue;
-      }
-      for (const [statIdRaw, value] of Object.entries(row.stats)) {
-        const statId = Number(statIdRaw);
-        const statKey = mapStatKey(statId);
-        if (!statKey) continue;
-        statInserts.push({
-          player_id: playerId,
-          year,
-          week,
-          stat_key: statKey,
-          value,
-          source: "espn",
-        });
+      const seenKeys = new Set();
+      for (const row of weekRows) {
+        const playerId = playerByExternal.get(row.externalId);
+        if (!playerId) {
+          console.warn(`No player_id for ESPN id ${row.externalId} during stat line sync.`);
+          continue;
+        }
+        for (const [statIdRaw, value] of Object.entries(row.stats)) {
+          const statKey = mapStatKey(Number(statIdRaw));
+          if (!statKey) continue;
+          // The unique (player_id, year, week, stat_key) constraint makes
+          // a duplicate inside one RPC insert a hard failure — drop it here.
+          const key = `${playerId}|${statKey}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          statRows.push({
+            player_id: playerId,
+            year,
+            week,
+            stat_key: statKey,
+            value,
+            source: "espn",
+          });
+        }
       }
     }
-  }
 
-  if (statInserts.length > 0) {
-    const { error: upsertErr } = await supabase
+    // Replace this (year, week, 'espn') set atomically so stale stat keys
+    // disappear — but never when the new set shrinks suspiciously (M-06).
+    // The guard runs even when statRows is empty, so a broken 200-empty
+    // ESPN response fails loudly instead of silently keeping stale rows.
+    const { count: existingStats, error: statCountErr } = await supabase
       .from("stat_lines")
-      .upsert(statInserts, { onConflict: "player_id, year, week, stat_key" });
-    if (upsertErr) throw upsertErr;
-    console.log(`Upserted ${statInserts.length} stat lines for weeks ${weeks.join(", ")}.`);
+      .select("id", { count: "exact", head: true })
+      .eq("year", year)
+      .eq("week", week)
+      .eq("source", "espn");
+    if (statCountErr) throw statCountErr;
+    assertNotShrinking(existingStats ?? 0, statRows.length, {
+      label: `stat_lines ${year} week ${week}`,
+    });
+
+    recordPlanned("stat_lines", statRows);
+    if (!NO_WRITE && statRows.length > 0) {
+      const { error: rpcErr } = await supabase.rpc("sync_replace_stat_lines", {
+        p_year: year,
+        p_week: week,
+        p_rows: statRows,
+      });
+      if (rpcErr) throw rpcErr;
+    }
+
+    if (statRows.length === 0) {
+      console.log(`No actual stat lines available for week ${week} yet.`);
+      continue;
+    }
+    totalRows += statRows.length;
+    logWrite(`${statRows.length} stat lines for week ${week}`);
   }
+  return totalRows;
 }
 
 async function syncDraftPicks(seasonId, year, teamIdByExternal) {
@@ -472,7 +573,7 @@ async function syncDraftPicks(seasonId, year, teamIdByExternal) {
   const picks = (league.draftDetail?.picks ?? []).filter((p) => p.playerId > 0);
   if (picks.length === 0) {
     console.log(`No draft picks found for ${year}.`);
-    return;
+    return 0;
   }
 
   const externalPlayerIds = [...new Set(picks.map((p) => String(p.playerId)))];
@@ -486,22 +587,34 @@ async function syncDraftPicks(seasonId, year, teamIdByExternal) {
 
   const missingIds = externalPlayerIds.filter((id) => !playerByExternal.has(id));
   if (missingIds.length > 0) {
-    const { data: insertedPlayers, error: insertErr } = await supabase
-      .from("players")
-      .insert(missingIds.map(() => ({ full_name: "Unknown", position: "UNKNOWN", nfl_team: null })))
-      .select("id");
-    if (insertErr) throw insertErr;
-    const extInserts = (insertedPlayers ?? []).map((p, i) => ({
-      player_id: p.id,
-      provider: "espn",
-      external_id: missingIds[i],
+    // No roster entries to describe these players: keep the "Unknown"
+    // placeholder name the draft pages expect. UUIDs are generated
+    // inside the tuples so players <-> player_external_ids pair
+    // explicitly (F-10).
+    const tuples = buildPlayerLinkTuples(missingIds, []).map((t) => ({
+      ...t,
+      row: { ...t.row, full_name: "Unknown" },
     }));
-    const { error: extInsertErr } = await supabase.from("player_external_ids").insert(extInserts);
-    if (extInsertErr) throw extInsertErr;
-    for (let i = 0; i < (insertedPlayers ?? []).length; i++) {
-      playerByExternal.set(missingIds[i], insertedPlayers[i].id);
+    if (!NO_WRITE) {
+      const { error: insertErr } = await supabase
+        .from("players")
+        .insert(tuples.map((t) => t.row));
+      if (insertErr) throw insertErr;
+      const { error: extInsertErr } = await supabase.from("player_external_ids").insert(
+        tuples.map((t) => ({
+          player_id: t.id,
+          provider: "espn",
+          external_id: t.externalId,
+        })),
+      );
+      if (extInsertErr) throw extInsertErr;
     }
-    console.warn(`Created ${missingIds.length} placeholder players for drafted players not on current rosters.`);
+    for (const t of tuples) {
+      playerByExternal.set(t.externalId, t.id);
+    }
+    console.warn(
+      `${NO_WRITE ? `${MODE} would create` : "Created"} ${missingIds.length} placeholder players for drafted players not on current rosters.`,
+    );
   }
 
   const inserts = picks.map((p) => ({
@@ -515,61 +628,72 @@ async function syncDraftPicks(seasonId, year, teamIdByExternal) {
     auction_cost: p.bidAmount && p.bidAmount > 0 ? p.bidAmount : null,
   }));
 
-  const { error: deleteErr } = await supabase.from("draft_picks").delete().eq("season_id", seasonId);
-  if (deleteErr) throw deleteErr;
-
-  const { error: insertErr } = await supabase.from("draft_picks").insert(inserts);
-  if (insertErr) throw insertErr;
-  console.log(`Ingested ${inserts.length} draft picks for ${year}.`);
+  // Upsert on the (season_id, overall_pick) natural key (M-07) — no
+  // season-wide delete.
+  recordPlanned("draft_picks", inserts);
+  if (!NO_WRITE) {
+    const { error: upsertErr } = await supabase
+      .from("draft_picks")
+      .upsert(inserts, { onConflict: "season_id,overall_pick" });
+    if (upsertErr) throw upsertErr;
+  }
+  logWrite(`${inserts.length} draft picks for ${year}`);
+  return inserts.length;
 }
 
-function mapTransactionType(transaction) {
-  if (transaction.type === "DRAFT") return null;
-  const itemTypes = (transaction.items ?? []).map((i) => (i.type ?? "").toUpperCase());
-  if (itemTypes.length === 0) return null;
-  if (itemTypes.every((t) => t === "LINEUP")) return null;
-  if (itemTypes.includes("TRADE")) return "trade";
-  if (itemTypes.includes("WAIVER")) return "waiver";
-  if (itemTypes.some((t) => t.includes("DROP"))) return "drop";
-  return "add";
-}
-
-async function syncTransactions(seasonId, year, teamIdByExternal) {
-  const league = await espn(year, ["mTransactions2"], false);
-  await archive(year, "transactions", league);
-
-  const inserts = [];
-  for (const t of league.transactions ?? []) {
-    const type = mapTransactionType(t);
-    if (!type) continue;
-    if (t.isPending || t.status !== "EXECUTED") continue;
-
-    const teamId = t.teamId != null ? teamIdByExternal.get(String(t.teamId)) : null;
-    const counterpartyId = (t.items ?? []).find((i) => i.fromTeamId != null && i.fromTeamId !== 0)
-      ? teamIdByExternal.get(String(t.items.find((i) => i.fromTeamId != null && i.fromTeamId !== 0).fromTeamId))
-      : null;
-
-    inserts.push({
-      season_id: seasonId,
-      week: t.scoringPeriodId ?? null,
-      type,
-      team_id: teamId ?? null,
-      counterparty_team_id: type === "trade" && counterpartyId ? counterpartyId : null,
-      faab_spent: t.bidAmount != null && t.bidAmount > 0 ? t.bidAmount : null,
-      occurred_at: t.proposedDate ? new Date(t.proposedDate).toISOString() : new Date().toISOString(),
-      details: { transactionId: t.id, items: t.items },
-    });
+// fetchWeeks is the set of scoringPeriodIds fetched this run — the
+// target weeks on a normal run, 1..currentWeek under
+// --backfill-transactions. Each reply can also carry other periods'
+// records; buildTransactionRows dedupes by ESPN id and stamps each row
+// with the record's own week. Upsert on (season_id, external_id)
+// replaces the old season-wide delete (F-02).
+async function syncTransactions(seasonId, year, teamIdByExternal, fetchWeeks) {
+  const payloads = [];
+  for (const week of fetchWeeks) {
+    const league = await espnForWeek(year, week, "mTransactions2");
+    await archive(year, `transactions-week-${week}`, league);
+    payloads.push(league);
   }
 
-  const { error: deleteErr } = await supabase.from("transactions").delete().eq("season_id", seasonId);
-  if (deleteErr) throw deleteErr;
+  const built = buildTransactionRows(...payloads);
+  const inserts = built.map((r) => ({
+    season_id: seasonId,
+    external_id: r.externalId,
+    week: r.week,
+    type: r.type,
+    team_id: r.teamExternalId != null ? (teamIdByExternal.get(r.teamExternalId) ?? null) : null,
+    counterparty_team_id:
+      r.type === "trade" && r.counterpartyExternalId != null
+        ? (teamIdByExternal.get(r.counterpartyExternalId) ?? null)
+        : null,
+    faab_spent: r.faabSpent,
+    occurred_at: r.occurredAt,
+    details: r.details,
+  }));
 
-  if (inserts.length > 0) {
-    const { error: insertErr } = await supabase.from("transactions").insert(inserts);
-    if (insertErr) throw insertErr;
+  // Guard the upsert against a broken empty/partial fetch (M-06):
+  // compare against the stored count for the fetched weeks only.
+  const { count: existingTx, error: txCountErr } = await supabase
+    .from("transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("season_id", seasonId)
+    .in("week", fetchWeeks);
+  if (txCountErr) throw txCountErr;
+  const newInScope = inserts.filter((r) => r.week != null && fetchWeeks.includes(r.week)).length;
+  assertNotShrinking(existingTx ?? 0, newInScope, {
+    label: `transactions ${year} weeks ${fetchWeeks[0]}-${fetchWeeks[fetchWeeks.length - 1]}`,
+  });
+
+  recordPlanned("transactions", inserts);
+  if (!NO_WRITE && inserts.length > 0) {
+    const { error: upsertErr } = await supabase
+      .from("transactions")
+      .upsert(inserts, { onConflict: "season_id,external_id" });
+    if (upsertErr) throw upsertErr;
   }
 
-  console.log(`Ingested ${inserts.length} transactions for ${year}.`);
+  logWrite(`${inserts.length} transactions for ${year} (fetched weeks ${fetchWeeks.join(", ")})`);
+  return inserts.length;
 }
 
 async function updateTeamRecords(seasonId) {
@@ -623,28 +747,34 @@ async function updateTeamRecords(seasonId) {
     ties: s.ties,
   }));
 
-  for (const u of updates) {
-    const { error: updateErr } = await supabase
-      .from("teams")
-      .update({
-        points_for: u.points_for,
-        points_against: u.points_against,
-        wins: u.wins,
-        losses: u.losses,
-        ties: u.ties,
-      })
-      .eq("id", u.id);
-    if (updateErr) throw updateErr;
+  recordPlanned("team_records", updates);
+  if (!NO_WRITE) {
+    for (const u of updates) {
+      const { error: updateErr } = await supabase
+        .from("teams")
+        .update({
+          points_for: u.points_for,
+          points_against: u.points_against,
+          wins: u.wins,
+          losses: u.losses,
+          ties: u.ties,
+        })
+        .eq("id", u.id);
+      if (updateErr) throw updateErr;
+    }
   }
 
   if (updates.length > 0) {
-    console.log(`Updated team records for ${updates.length} teams.`);
+    logWrite(`team records for ${updates.length} teams`);
   }
 }
 
-async function logRun({ status, scope, seasonId, week, message }) {
-  const startedAt = fmtIso();
-  await supabase.from("sync_runs").insert({
+async function logRun({ status, scope, seasonId, week, message, startedAt }) {
+  if (NO_WRITE) {
+    console.log(`${MODE} would log sync_runs row: status=${status} message=${message}`);
+    return;
+  }
+  const { error } = await supabase.from("sync_runs").insert({
     provider: "espn",
     scope,
     season_id: seasonId,
@@ -654,146 +784,259 @@ async function logRun({ status, scope, seasonId, week, message }) {
     started_at: startedAt,
     finished_at: fmtIso(),
   });
+  if (error) {
+    console.error(`Failed to write sync_runs row: ${error.message}`);
+  }
 }
 
-async function main() {
-  const year = new Date().getFullYear();
+// Fetch, normalize, and write the season's teams plus the target weeks'
+// matchups, then refresh team records. Returns the matchup count and the
+// external-team-id -> teams.id map that downstream steps need.
+async function syncMatchupsAndTeams(seasonId, year, weeks, champWeek) {
+  const league = unwrapHistory(await espn(year, ["mTeam", "mMatchup"], false));
+  await archive(year, "team-matchup", league);
 
-  try {
-    const settings = unwrapHistory(await espn(year, ["mSettings"], false));
-    const currentWeek = settings.status?.currentMatchupPeriod ?? null;
-    if (!currentWeek) {
-      throw new Error("Could not determine current matchup period from ESPN settings.");
+  const normalizedTeams = getTeams(league);
+  const normalizedMatchups = getMatchups(league, champWeek);
+
+  // Resolve franchises by ESPN owner GUID. A team with no matching franchise is a hard error.
+  const { data: franchises, error: franchisesErr } = await supabase
+    .from("franchises")
+    .select("id, espn_owner_ids");
+  if (franchisesErr) throw franchisesErr;
+
+  const franchiseByOwner = new Map();
+  for (const f of franchises ?? []) {
+    for (const guid of f.espn_owner_ids) {
+      franchiseByOwner.set(guid, f.id);
     }
+  }
 
-    const { data: season, error: seasonErr } = await supabase
-      .from("seasons")
-      .select("id, year, is_locked")
-      .eq("year", year)
-      .maybeSingle();
-    if (seasonErr) throw seasonErr;
-    if (!season) {
-      throw new Error(`Season ${year} not found in the database. Create it before syncing.`);
+  const franchiseByTeam = new Map();
+  for (const t of normalizedTeams) {
+    const matchingGuid = t.owners.find((guid) => franchiseByOwner.has(guid));
+    if (!matchingGuid) {
+      throw new Error(
+        `No franchise found for ESPN owner GUIDs ${JSON.stringify(t.owners)} (team ${t.externalTeamId} "${t.name}"). Add the franchise before syncing.`,
+      );
     }
-    if (season.is_locked) {
-      throw new Error(`Season ${year} is locked and will not be mutated.`);
-    }
+    franchiseByTeam.set(t.externalTeamId, franchiseByOwner.get(matchingGuid));
+  }
 
-    const seasonId = season.id;
+  // Upsert teams (one per franchise per season).
+  const { data: existingTeams, error: existingTeamsErr } = await supabase
+    .from("teams")
+    .select("id, franchise_id, espn_team_id")
+    .eq("season_id", seasonId);
+  if (existingTeamsErr) throw existingTeamsErr;
 
-    const league = unwrapHistory(await espn(year, ["mTeam", "mMatchup"], year < new Date().getFullYear()));
-    await archive(year, "team-matchup", league);
+  const teamIdByFranchise = new Map((existingTeams ?? []).map((t) => [t.franchise_id, t.id]));
+  const teamInserts = normalizedTeams.map((t) => {
+    const franchiseId = franchiseByTeam.get(t.externalTeamId);
+    const existingId = teamIdByFranchise.get(franchiseId);
+    return {
+      ...(existingId ? { id: existingId } : {}),
+      season_id: seasonId,
+      franchise_id: franchiseId,
+      name: t.name,
+      abbreviation: t.abbreviation,
+      logo_url: t.logoUrl,
+      espn_team_id: t.externalTeamId,
+      draft_slot: t.draftDayProjectedRank,
+    };
+  });
 
-    const normalizedTeams = getTeams(league);
-    const normalizedMatchups = getMatchups(league);
-
-    // Resolve franchises by ESPN owner GUID. A team with no matching franchise is a hard error.
-    const { data: franchises, error: franchisesErr } = await supabase
-      .from("franchises")
-      .select("id, espn_owner_ids");
-    if (franchisesErr) throw franchisesErr;
-
-    const franchiseByOwner = new Map();
-    for (const f of franchises ?? []) {
-      for (const guid of f.espn_owner_ids) {
-        franchiseByOwner.set(guid, f.id);
-      }
-    }
-
-    const franchiseByTeam = new Map();
-    for (const t of normalizedTeams) {
-      const matchingGuid = t.owners.find((guid) => franchiseByOwner.has(guid));
-      if (!matchingGuid) {
-        throw new Error(
-          `No franchise found for ESPN owner GUIDs ${JSON.stringify(t.owners)} (team ${t.externalTeamId} "${t.name}"). Add the franchise before syncing.`,
-        );
-      }
-      franchiseByTeam.set(t.externalTeamId, franchiseByOwner.get(matchingGuid));
-    }
-
-    // Upsert teams (one per franchise per season).
-    const { data: existingTeams, error: existingTeamsErr } = await supabase
-      .from("teams")
-      .select("id, franchise_id, espn_team_id")
-      .eq("season_id", seasonId);
-    if (existingTeamsErr) throw existingTeamsErr;
-
-    const teamIdByFranchise = new Map((existingTeams ?? []).map((t) => [t.franchise_id, t.id]));
-    const teamInserts = [];
-    for (const t of normalizedTeams) {
-      const franchiseId = franchiseByTeam.get(t.externalTeamId);
-      const existingId = teamIdByFranchise.get(franchiseId);
-      teamInserts.push({
-        ...(existingId ? { id: existingId } : {}),
-        season_id: seasonId,
-        franchise_id: franchiseId,
-        name: t.name,
-        abbreviation: t.abbreviation,
-        logo_url: t.logoUrl,
-        espn_team_id: t.externalTeamId,
-        draft_slot: t.draftDayProjectedRank,
-      });
-    }
-
+  let syncedTeams;
+  recordPlanned("teams", teamInserts);
+  if (NO_WRITE) {
+    // No upsert ran, so the id map comes from the teams already stored.
+    syncedTeams = existingTeams ?? [];
+  } else {
     const { data: upsertedTeams, error: teamsErr } = await supabase
       .from("teams")
       .upsert(teamInserts, { onConflict: "season_id, franchise_id" })
       .select("id, franchise_id, espn_team_id");
     if (teamsErr) throw teamsErr;
+    syncedTeams = upsertedTeams ?? [];
+  }
 
-    const teamIdByExternal = new Map((upsertedTeams ?? []).map((t) => [t.espn_team_id, t.id]));
+  const teamIdByExternal = new Map(syncedTeams.map((t) => [t.espn_team_id, t.id]));
+
+  const matchupsForTargetWeeks = normalizedMatchups.filter((m) => weeks.includes(m.week));
+  // I-L2: an unresolved ESPN team id must throw here — inserting NULL
+  // would fail at the DB with a bare not-null error naming nothing.
+  const matchupInserts = matchupsForTargetWeeks.map((m) => ({
+    season_id: seasonId,
+    week: m.week,
+    home_team_id: requireTeamId(teamIdByExternal, m.homeExternalTeamId, m.week),
+    away_team_id: requireTeamId(teamIdByExternal, m.awayExternalTeamId, m.week),
+    home_score: m.homeScore,
+    away_score: m.awayScore,
+    is_playoff: m.isPlayoff,
+    is_championship: m.isChampionship,
+    is_final: m.isFinal,
+    playoff_bracket: m.playoffBracket,
+  }));
+
+  // Replace each week's matchups atomically through sync_replace_week
+  // (delete + insert in one transaction), guarded against a suspicious
+  // shrink (M-06).
+  for (const w of weeks) {
+    const weekRows = matchupInserts.filter((m) => m.week === w);
+    const { count: existingMatchups, error: matchupCountErr } = await supabase
+      .from("matchups")
+      .select("id", { count: "exact", head: true })
+      .eq("season_id", seasonId)
+      .eq("week", w);
+    if (matchupCountErr) throw matchupCountErr;
+    assertNotShrinking(existingMatchups ?? 0, weekRows.length, {
+      label: `matchups week ${w}`,
+    });
+
+    recordPlanned("matchups", weekRows);
+    if (!NO_WRITE) {
+      const { error: rpcErr } = await supabase.rpc("sync_replace_week", {
+        p_season: seasonId,
+        p_week: w,
+        p_matchups: weekRows,
+      });
+      if (rpcErr) throw rpcErr;
+    } else {
+      console.log(`${MODE} week ${w}: ${weekRows.length} matchups in payload`);
+    }
+  }
+
+  await updateTeamRecords(seasonId);
+  logWrite(
+    `${syncedTeams.length} teams and ${matchupInserts.length} matchups for weeks ${weeks.join(", ")}`,
+  );
+  return { count: matchupInserts.length, teamCount: syncedTeams.length, teamIdByExternal };
+}
+
+async function main() {
+  const startedAt = fmtIso();
+  const steps = [];
+  let seasonId = null;
+  let currentWeek = null;
+  let year = null;
+
+  try {
+    // Season and week come from data, never the clock: week 17 is played
+    // in January, so the calendar year resolves the wrong season once the
+    // year flips (data-write-safety R-01).
+    const { data: seasonRows, error: seasonErr } = await supabase
+      .from("seasons")
+      .select("id, year, is_locked, regular_weeks, playoff_teams, playoff_matchup_period_length");
+    if (seasonErr) throw seasonErr;
+    const season = pickSyncSeason(seasonRows ?? []);
+    seasonId = season.id;
+    year = season.year;
+
+    const settings = unwrapHistory(await espn(year, ["mSettings"], false));
+    if (settings?.seasonId !== year) {
+      throw new Error(
+        `ESPN mSettings seasonId ${settings?.seasonId} does not match the unlocked DB season ${year}; stopping.`,
+      );
+    }
+    currentWeek = settings.status?.currentMatchupPeriod ?? null;
+    if (!currentWeek) {
+      throw new Error("Could not determine current matchup period from ESPN settings.");
+    }
+
+    const champWeek = championshipWeek({
+      regularWeeks: season.regular_weeks,
+      playoffTeams: season.playoff_teams,
+      periodLength: season.playoff_matchup_period_length,
+    });
+    console.log(
+      `${MODE ? `${MODE} ` : ""}Syncing season ${year}: current week ${currentWeek}, championship week ${champWeek}.`,
+    );
 
     // Re-sync current week plus two prior weeks to absorb stat corrections.
     const weeks = [currentWeek, currentWeek - 1, currentWeek - 2].filter((w) => w >= 1);
-    const { error: deleteMatchupsErr } = await supabase
-      .from("matchups")
-      .delete()
-      .eq("season_id", seasonId)
-      .in("week", weeks);
-    if (deleteMatchupsErr) throw deleteMatchupsErr;
 
-    const matchupsForTargetWeeks = normalizedMatchups.filter((m) => weeks.includes(m.week));
-    const matchupInserts = matchupsForTargetWeeks.map((m) => ({
-      season_id: seasonId,
-      week: m.week,
-      home_team_id: teamIdByExternal.get(m.homeExternalTeamId),
-      away_team_id: teamIdByExternal.get(m.awayExternalTeamId),
-      home_score: m.homeScore,
-      away_score: m.awayScore,
-      is_playoff: m.isPlayoff,
-      is_championship: m.isChampionship,
-      is_final: m.isFinal,
-      playoff_bracket: m.playoffBracket,
-    }));
+    // The matchups step is fatal: no later step may run without it, and a
+    // failure exits non-zero so the failure notice fires. A failure in
+    // draft/rosters/stats/transactions is only partial: the run still
+    // exits 0 so records and the site rebuild run, with SYNC_STATUS set
+    // for the workflow's separate partial notice.
+    let teamIdByExternal = new Map();
+    let teamCount = 0;
+    const matchupsStep = await runStep("matchups", async () => {
+      const result = await syncMatchupsAndTeams(seasonId, year, weeks, champWeek);
+      teamIdByExternal = result.teamIdByExternal;
+      teamCount = result.teamCount;
+      return result.count;
+    });
+    steps.push(matchupsStep);
+    if (!matchupsStep.ok) {
+      await logRun({
+        status: "failed",
+        scope: "weekly",
+        seasonId,
+        week: currentWeek,
+        message: buildRunMessage(year, currentWeek, steps),
+        startedAt,
+      });
+      console.error(`Matchups step failed: ${matchupsStep.error}`);
+      process.exit(1);
+    }
 
-    const { error: matchupsErr } = await supabase.from("matchups").insert(matchupInserts);
-    if (matchupsErr) throw matchupsErr;
+    // --backfill-transactions widens the fetch to every week so far
+    // (owner decision Q2); a normal run only refetches the target weeks
+    // and relies on the (season_id, external_id) upsert for the rest.
+    const transactionWeeks = BACKFILL_TRANSACTIONS
+      ? Array.from({ length: currentWeek }, (_, i) => i + 1)
+      : weeks;
 
-    await updateTeamRecords(seasonId);
+    const remainingSteps = [
+      ["draft", () => syncDraftPicks(seasonId, year, teamIdByExternal)],
+      ["rosters", () => syncRosters(seasonId, year, weeks, teamIdByExternal)],
+      ["stats", () => syncStatLines(seasonId, year, weeks)],
+      ["transactions", () => syncTransactions(seasonId, year, teamIdByExternal, transactionWeeks)],
+    ];
+    for (const [step, fn] of remainingSteps) {
+      steps.push(await runStep(step, fn));
+    }
 
+    const status = runStatus(steps);
     await logRun({
-      status: "success",
-      scope: "matchups",
+      status,
+      scope: "weekly",
       seasonId,
       week: currentWeek,
-      message: `Ingested ${upsertedTeams?.length ?? 0} teams and ${matchupInserts.length} matchups for weeks ${weeks.join(", ")}.`,
+      message: buildRunMessage(year, currentWeek, steps),
+      startedAt,
     });
 
-    await syncDraftPicks(seasonId, year, teamIdByExternal);
-    await syncRosters(seasonId, year, weeks, teamIdByExternal);
-    await syncStatLines(seasonId, year, weeks);
-    await syncTransactions(seasonId, year, teamIdByExternal);
+    if (!NO_WRITE && status === "partial" && process.env.GITHUB_ENV) {
+      await appendFile(process.env.GITHUB_ENV, "SYNC_STATUS=partial\n");
+    }
 
+    const stepCounts = steps.map((s) => `${s.step}=${s.count}`).join(", ");
+    const failed = steps
+      .filter((s) => !s.ok)
+      .map((s) => `${s.step} (${s.error})`)
+      .join(", ");
     console.log(
-      `Sync ok: ${upsertedTeams?.length ?? 0} teams, ${matchupInserts.length} matchups, rosters, stat lines, and transactions for ${year}.`,
+      `${MODE ? `${MODE} ` : ""}Sync ${status}: ${teamCount} teams, ${stepCounts} for ${year}.${failed ? ` Failed: ${failed}` : ""}`,
     );
+
+    if (OUT_FILE) {
+      await writePlanned(OUT_FILE);
+      console.log(`[out] planned row sets written to ${OUT_FILE}`);
+    }
   } catch (err) {
     await logRun({
       status: "failed",
-      scope: "matchups",
-      seasonId: null,
-      week: null,
-      message: err.message,
+      scope: "weekly",
+      seasonId,
+      week: currentWeek,
+      message: buildRunMessage(year, currentWeek, [
+        ...steps,
+        { step: "setup", ok: false, count: 0, error: err instanceof Error ? err.message : String(err) },
+      ]),
+      startedAt,
     });
     console.error("Sync failed:", err);
     process.exit(1);
