@@ -254,15 +254,18 @@ function matchAdpPlayer(adpPlayer, lookup) {
 
 // ---- main ----
 
-async function fetchAllRows(query) {
+// PostgREST caps responses at 1000 rows. Page every read that can grow
+// past that with .range(), ordered on a unique column so pages are
+// stable, and stop only on an empty page.
+async function fetchAllRows(query, orderBy) {
   const rows = [];
   const pageSize = 1000;
   let from = 0;
   while (true) {
-    const { data, error } = await query.range(from, from + pageSize - 1);
+    const { data, error } = await query.order(orderBy).range(from, from + pageSize - 1);
     if (error) throw error;
     rows.push(...data);
-    if (data.length < pageSize) break;
+    if (data.length === 0) break;
     from += pageSize;
   }
   return rows;
@@ -283,16 +286,18 @@ async function main() {
   const seasonIds = seasons.map((s) => s.id);
   const yearBySeasonId = new Map(seasons.map((s) => [s.id, s.year]));
 
-  const { data: picks, error: picksErr } = await supabase
-    .from("draft_picks")
-    .select("id, season_id, round, overall_pick, team_id, player_id")
-    .in("season_id", seasonIds);
-  if (picksErr) throw picksErr;
+  const picks = await fetchAllRows(
+    supabase
+      .from("draft_picks")
+      .select("id, season_id, round, overall_pick, team_id, player_id")
+      .in("season_id", seasonIds),
+    "id",
+  );
 
-  const { data: players, error: playersErr } = await supabase
-    .from("players")
-    .select("id, full_name, position");
-  if (playersErr) throw playersErr;
+  const players = await fetchAllRows(
+    supabase.from("players").select("id, full_name, position"),
+    "id",
+  );
   const playerById = new Map(players.map((p) => [p.id, p]));
 
   const { data: teams, error: teamsErr } = await supabase
@@ -307,6 +312,7 @@ async function main() {
       .from("lineup_entries")
       .select("player_id, team_id, points")
       .in("team_id", teams.map((t) => t.id)),
+    "id",
   );
 
   // season_points per (player_id, season_id)
