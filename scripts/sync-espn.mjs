@@ -15,6 +15,11 @@
 // draft_picks upsert on natural keys (season must not be locked). A
 // shrink guard aborts any replace that would lose >20% of existing rows.
 //
+// Season lock (P4a, owner decision Q4): a season whose lock_pending_at
+// is set is awaiting the owner's lock approval, so the sync treats it
+// as read-only — it skips every write step and exits 0 rather than
+// mutating data that is about to be frozen.
+//
 // Run with:
 //   node --env-file=.env.local scripts/sync-espn.mjs
 //   node --env-file=.env.local scripts/sync-espn.mjs --dry-run   (reads only)
@@ -1002,11 +1007,32 @@ async function main() {
     // year flips (data-write-safety R-01).
     const { data: seasonRows, error: seasonErr } = await supabase
       .from("seasons")
-      .select("id, year, is_locked, regular_weeks, playoff_teams, playoff_matchup_period_length");
+      .select("id, year, is_locked, lock_pending_at, regular_weeks, playoff_teams, playoff_matchup_period_length");
     if (seasonErr) throw seasonErr;
     const season = pickSyncSeason(seasonRows ?? []);
     seasonId = season.id;
     year = season.year;
+
+    // Hand the picked season to sync.yml's post-sync lock check (P4a):
+    // the year comes from data, never the clock (R-01), so the workflow
+    // reads SYNC_SEASON instead of guessing the calendar year.
+    if (process.env.GITHUB_ENV) {
+      await appendFile(process.env.GITHUB_ENV, `SYNC_SEASON=${year}\n`);
+    }
+
+    // P4a (owner decision Q4): a season whose lock is pending owner
+    // approval is read-only to the sync — skip every write step and
+    // exit cleanly. Nothing here (including the sync_runs row) is
+    // written; the row would only re-run once the owner either confirms
+    // the lock (is_locked → pickSyncSeason stops selecting it) or
+    // clears lock_pending_at for a correction.
+    if (season.lock_pending_at != null) {
+      console.log(
+        `Season ${year} has lock_pending_at=${season.lock_pending_at} — ` +
+          "awaiting owner lock approval; skipping all write steps (read-only run).",
+      );
+      return;
+    }
 
     const settings = unwrapHistory(await espn(year, ["mSettings"], false));
     if (settings?.seasonId !== year) {

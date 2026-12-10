@@ -16,9 +16,10 @@
 //
 // Season scope / playoff scope decisions (see ROADMAP.md and the
 // records feature plan for the full reasoning):
-// - PERMANENTLY_EXCLUDED_SEASON_YEARS below is season 1 (2023):
-//   materially different scoring rules and team count, would skew
-//   every comparison. This is an explicit exclusion list, not "most
+// - `seasons.exclude_from_alltime` (set for season 1, 2023, by
+//   migration 20261210000001_season_lock.sql — owner decision
+//   2026-12-08): materially different scoring rules and team count,
+//   would skew every comparison. This is a data flag, not "most
 //   recent N seasons", so a future season is automatically included
 //   without touching this file.
 // - Separately, a season that hasn't locked yet (`seasons.is_locked
@@ -59,8 +60,6 @@ function log(...args) {
 function warn(...args) {
   console.warn("[compute-records warn]", ...args);
 }
-
-const PERMANENTLY_EXCLUDED_SEASON_YEARS = [2023];
 
 // ---- mirrors src/lib/records/engine.ts — keep in sync ----
 
@@ -345,20 +344,20 @@ async function loadLeagueId() {
 }
 
 /** Returns { weeklyEligible, completed }:
- *  - weeklyEligible: every season except PERMANENTLY_EXCLUDED_SEASON_YEARS
- *    (2023), locked or not. Feeds single-week categories only --
- *    loadTeamWeekResults already drops any individual week that isn't
- *    `is_final` yet, so an in-progress season only contributes its
- *    already-played weeks here.
+ *  - weeklyEligible: every season except those flagged
+ *    `exclude_from_alltime` (2023), locked or not. Feeds single-week
+ *    categories only -- loadTeamWeekResults already drops any
+ *    individual week that isn't `is_final` yet, so an in-progress
+ *    season only contributes its already-played weeks here.
  *  - completed: weeklyEligible further filtered to `is_locked = true`.
  *    Feeds every season-total-shaped category (and all per-season
  *    pages/leaderboards) -- see header comment for why those can't use
  *    an in-progress season. */
 async function loadIncludedSeasons() {
-  const { data, error } = await supabase.from("seasons").select("id, year, is_locked");
+  const { data, error } = await supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime");
   if (error) throw error;
-  const weeklyEligible = (data ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
-  const permanentlyExcluded = (data ?? []).filter((s) => PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const weeklyEligible = (data ?? []).filter((s) => !s.exclude_from_alltime);
+  const permanentlyExcluded = (data ?? []).filter((s) => s.exclude_from_alltime);
   const completed = weeklyEligible.filter((s) => s.is_locked);
   const inProgress = weeklyEligible.filter((s) => !s.is_locked);
   if (permanentlyExcluded.length > 0) {
