@@ -69,7 +69,7 @@ export default async function WeekRecapPage({
 
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="font-heading text-2xl tracking-wide text-gold-400">
+      <h1 className="font-heading text-3xl tracking-wide text-gold-300">
         Week {week}, {year} Recap
       </h1>
 

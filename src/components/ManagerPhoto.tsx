@@ -12,19 +12,24 @@ export function ManagerPhoto({
   src,
   alt,
   initials,
+  size = "md",
 }: {
   src: string;
   alt: string;
   initials: string;
+  /** md = 112px (default), sm = 64px. */
+  size?: "sm" | "md";
 }) {
   const [errored, setErrored] = useState(false);
+  const box = size === "sm" ? "h-16 w-16 text-base" : "h-28 w-28 text-xl";
+  const px = size === "sm" ? 64 : 112;
 
   if (errored) {
     return (
       <div
         role="img"
         aria-label={alt}
-        className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-gold-500 bg-burgundy-800 text-xl font-semibold text-gold-300"
+        className={`flex ${box} shrink-0 items-center justify-center rounded-full border-2 border-gold-500 bg-burgundy-800 font-semibold text-gold-300`}
       >
         {initials}
       </div>
@@ -35,9 +40,9 @@ export function ManagerPhoto({
     <Image
       src={src}
       alt={alt}
-      width={112}
-      height={112}
-      className="h-28 w-28 rounded-full border-2 border-gold-500 object-cover"
+      width={px}
+      height={px}
+      className={`${box} shrink-0 rounded-full border-2 border-gold-500 object-cover`}
       onError={() => setErrored(true)}
     />
   );
