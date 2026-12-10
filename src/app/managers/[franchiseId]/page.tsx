@@ -11,6 +11,8 @@ import {
   type ManagerDraftPick,
 } from "@/lib/data/league";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+import { AccoladeBadges } from "@/components/AccoladeBadges";
+import { countsFor, getAccolades } from "@/lib/data/accolades";
 
 export async function generateStaticParams() {
   const managers = await getManagers();
@@ -75,7 +77,7 @@ export default async function ManagerDetailPage({
   params: Promise<{ franchiseId: string }>;
 }) {
   const { franchiseId } = await params;
-  const manager = await getManagerDetail(franchiseId);
+  const [manager, accolades] = await Promise.all([getManagerDetail(franchiseId), getAccolades()]);
 
   if (!manager || manager.seasonsActive.length === 0) {
     notFound();
@@ -120,6 +122,9 @@ export default async function ManagerDetailPage({
         <p className="text-sm text-ivory/75">
           Seasons active: {manager.seasonsActive.join(", ")}
         </p>
+        <div className="flex justify-start [&_.accolade-badges]:justify-start">
+          <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} />
+        </div>
       </div>
 
       {/* Career summary */}
@@ -136,7 +141,13 @@ export default async function ManagerDetailPage({
             value={`${manager.bestFinish ?? "—"} / ${manager.worstFinish ?? "—"}`}
           />
           <StatCard label="Championships" value={String(manager.championships)} />
-          <StatCard label="Playoff Appearances" value={String(manager.playoffAppearances)} />
+          {/* From the winners bracket (same count as the Playoff Trips accolade).
+              manager.playoffAppearances counts any ESPN playoff seed, and ESPN
+              seeds every team, including those that missed the playoffs. */}
+          <StatCard
+            label="Playoff Appearances"
+            value={String(countsFor(accolades, manager.franchiseId).playoffs)}
+          />
           <StatCard label="Playoff Wins" value={String(manager.playoffWins)} />
           <StatCard label="Players Rostered" value={String(manager.uniquePlayersRostered)} />
           <StatCard label="#1 Overall Picks" value={String(manager.numberOneOverallPicks)} />

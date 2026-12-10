@@ -2,15 +2,32 @@
  * Server-only data access for the League Records feature (see
  * ROADMAP.md 3.2 / 3.5.1, schema.sql's `record_results` comment).
  *
- * Every value here was already computed and stored by
- * scripts/compute-records.mjs (mirroring src/lib/records/engine.ts) --
- * this module only reads `record_definitions` + `record_results` and
- * resolves franchise display names, never recomputes anything (see
- * AGENTS.md "Scoring is data, never code" and ROADMAP.md 3.5.1
- * "computed by a scheduled job... never in a page request").
+ * The records themselves were computed and stored by
+ * scripts/compute-records.mjs (mirroring src/lib/records/engine.ts);
+ * this module reads `record_definitions` + `record_results` and
+ * resolves franchise display names. The one exception is
+ * getAllTimeLeaderboards, which ranks the top 5 behind each record at
+ * BUILD time (static export, never in a page request or the browser)
+ * by running engine.ts over `matchups`. Its loadTeamWeekResults copies
+ * the script's game filter, a duplicate plan P5 removes when the script
+ * imports this code. Scoring itself is never recomputed: it reads the
+ * stored game scores.
  */
 
 import { createClient } from "@/lib/supabase/public";
+import { fetchAllRows } from "./fetchAllRows";
+import {
+  agreesWithRecord,
+  allTimeLeaderboards,
+  SINGLE_GAME_RECORDS,
+  singleGameLeaderboards,
+  type LeaderboardEntry,
+  type SingleGameRecordDefinition,
+  type ComputedRecordDefinition,
+  COMPUTED_RECORDS,
+  computedLeaderboards,
+} from "@/lib/records/leaderboards";
+import type { TeamWeekResult } from "@/lib/records/types";
 
 export interface RecordHolderDisplay {
   franchiseId: string;
@@ -69,7 +86,7 @@ export interface SeasonRecordEntry {
  * in-progress season has no season-total/streak/luck numbers to show
  * yet, so it gets no per-season page -- but it DOES still contribute
  * its already-played weeks to the all-time single-week high/low
- * categories on the main /records page; see getAllTimeRecords, which
+ * categories on the Hall of Fame page; see getAllTimeRecords, which
  * has no season filtering of its own and just reflects whatever
  * compute-records.mjs wrote. */
 const PERMANENTLY_EXCLUDED_SEASON_YEARS = [2023];
@@ -276,59 +293,162 @@ export async function getSeasonRecords(year: number): Promise<SeasonRecordsResul
   return { leaderboards, extremes };
 }
 
-export interface FranchiseRecordSection {
-  definition: RecordDefinitionSummary;
-  /** True when this category has no computed rows (a documented data
-   * gap, see `data_gaps` -- never fabricated). */
-  unavailable: boolean;
-  rows: SeasonLeaderboardRow[];
+export interface LeaderboardRowDisplay extends LeaderboardEntry {
+  managerName: string;
 }
 
-const FRANCHISE_KEYS = ["franchise_transaction_activity", "franchise_injury_approx_starts"];
-
-/** Franchise (best-effort) records -- see compute-records.mjs for why
- * `franchise_transaction_activity` may legitimately have zero rows
- * (ESPN does not retain this league's transaction history; see
- * data_gaps) rather than that being a bug. */
-export async function getFranchiseRecords(): Promise<FranchiseRecordSection[]> {
-  const [definitions, franchiseNames] = await Promise.all([getDefinitions(), getFranchiseNames()]);
-  const definitionIds = FRANCHISE_KEYS.map((k) => definitions.get(k)?.id).filter((id): id is string => id != null);
-
+/**
+ * Builds TeamWeekResult[] for the given seasons, the same way
+ * scripts/compute-records.mjs's loadTeamWeekResults does: winners-bracket
+ * playoff games only (consolation games dropped) and final games only
+ * (ESPN shows an unplayed week as 0-0). Read-only; plan P5 will make the
+ * script share this.
+ */
+export async function loadTeamWeekResults(seasons: { id: string; year: number }[]): Promise<TeamWeekResult[]> {
+  if (seasons.length === 0) return [];
   const supabase = createClient();
-  const { data: results, error } = await supabase
-    .from("record_results")
-    .select("record_definition_id, value, franchise_id, context, season_year")
-    .in("record_definition_id", definitionIds.length > 0 ? definitionIds : [""]);
+  const seasonIds = seasons.map((s) => s.id);
+  const yearBySeasonId = new Map(seasons.map((s) => [s.id, s.year]));
+
+  const [{ data: teams, error: teamsErr }, matchups] = await Promise.all([
+    supabase.from("teams").select("id, season_id, franchise_id").in("season_id", seasonIds),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("matchups")
+        .select("season_id, week, home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_final")
+        .in("season_id", seasonIds)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (teamsErr) throw teamsErr;
+  const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
+
+  const out: TeamWeekResult[] = [];
+  for (const m of matchups) {
+    if (m.is_playoff && m.playoff_bracket !== "winners") continue;
+    if (!m.is_final || m.home_score == null || m.away_score == null) continue;
+    const home = franchiseByTeamId.get(m.home_team_id);
+    const away = m.away_team_id ? franchiseByTeamId.get(m.away_team_id) : undefined;
+    const seasonYear = yearBySeasonId.get(m.season_id);
+    if (!home || !away || seasonYear == null) continue;
+    out.push({ franchiseId: home, seasonYear, week: m.week, points: m.home_score, opponentFranchiseId: away, opponentPoints: m.away_score, isPlayoff: m.is_playoff });
+    out.push({ franchiseId: away, seasonYear, week: m.week, points: m.away_score, opponentFranchiseId: home, opponentPoints: m.home_score, isPlayoff: m.is_playoff });
+  }
+  return out;
+}
+
+/**
+ * Top-5 leaderboard for each all-time record, keyed by record key. A
+ * leaderboard is left out when its #1 doesn't match the stored record
+ * (same value and holders), so the page never shows a top 5 that
+ * contradicts the record above it; that would mean the stored records
+ * are stale or the two loaders disagree, and the build logs a warning.
+ */
+export async function getAllTimeLeaderboards(
+  records: AllTimeRecordEntry[],
+): Promise<Map<string, LeaderboardRowDisplay[]>> {
+  const supabase = createClient();
+  const [{ data: seasons, error }, franchiseNames] = await Promise.all([
+    supabase.from("seasons").select("id, year, is_locked"),
+    getFranchiseNames(),
+  ]);
   if (error) throw error;
+  const weeklyEligible = (seasons ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const completed = weeklyEligible.filter((s) => s.is_locked);
 
-  return FRANCHISE_KEYS.map((key): FranchiseRecordSection | null => {
-    const definition = definitions.get(key);
-    if (!definition) return null;
-    const rows = (results ?? []).filter((r) => r.record_definition_id === definition.id);
+  const completedGames = await loadTeamWeekResults(completed);
+  const weeklyGames =
+    completed.length === weeklyEligible.length ? completedGames : await loadTeamWeekResults(weeklyEligible);
+  const boards = allTimeLeaderboards(completedGames, weeklyGames);
 
-    // Combine across seasons per franchise for a "career total" view.
-    const totals = new Map<string, number>();
-    for (const r of rows) {
-      totals.set(r.franchise_id, (totals.get(r.franchise_id) ?? 0) + r.value);
+  const out = new Map<string, LeaderboardRowDisplay[]>();
+  for (const record of records) {
+    const board = boards.get(record.definition.key);
+    if (!board) continue;
+    if (!agreesWithRecord(board, record.value, record.holders.map((h) => h.franchiseId))) {
+      console.warn(`[records] top-5 for ${record.definition.key} disagrees with the stored record; hiding it`);
+      continue;
     }
-    const combined: SeasonLeaderboardRow[] = [...totals.entries()]
-      .map(([franchiseId, value]) => ({
-        franchiseId,
-        managerName: franchiseNames.get(franchiseId) ?? "Unknown",
-        value,
-        context: { combinedAcrossSeasons: true } as Record<string, unknown>,
-      }))
-      .sort((a, b) => b.value - a.value);
+    out.set(
+      record.definition.key,
+      board.map((e) => ({
+        ...e,
+        managerName: franchiseNames.get(e.franchiseId) ?? "Unknown",
+        context: enrichContext(e.context, franchiseNames),
+      })),
+    );
+  }
+  return out;
+}
 
-    return {
-      definition: {
-        key: definition.key,
-        title: definition.title,
-        description: definition.description,
-        direction: definition.direction,
-      },
-      unavailable: rows.length === 0,
-      rows: combined,
-    };
-  }).filter((section): section is FranchiseRecordSection => section !== null);
+export interface SingleGameRecordEntry {
+  definition: SingleGameRecordDefinition;
+  value: number;
+  holders: RecordHolderDisplay[];
+  leaderboard: LeaderboardRowDisplay[];
+}
+
+/**
+ * One-game records (biggest blowout, heartbreak loss, ...) ranked at
+ * build time from regular-season scores, same seasons as the single-week
+ * records: every season but 2023, including finished weeks of a season
+ * in progress. Holders are the rank-1 rows, so ties share the record.
+ */
+export async function getSingleGameRecords(): Promise<SingleGameRecordEntry[]> {
+  const supabase = createClient();
+  const [{ data: seasons, error }, franchiseNames] = await Promise.all([
+    supabase.from("seasons").select("id, year"),
+    getFranchiseNames(),
+  ]);
+  if (error) throw error;
+  const eligible = (seasons ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const boards = singleGameLeaderboards(await loadTeamWeekResults(eligible));
+
+  return SINGLE_GAME_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
+}
+
+/** A build-time ranked board shaped for a record card: holders are the
+ * rank-1 rows, so ties share the record. */
+function toComputedEntry<D>(
+  definition: D,
+  entries: LeaderboardEntry[],
+  franchiseNames: Map<string, string>,
+): { definition: D; value: number; holders: RecordHolderDisplay[]; leaderboard: LeaderboardRowDisplay[] } {
+  const board = entries.map((e) => ({
+    ...e,
+    managerName: franchiseNames.get(e.franchiseId) ?? "Unknown",
+    context: enrichContext(e.context, franchiseNames),
+  }));
+  const top = board.filter((e) => e.rank === 1);
+  return {
+    definition,
+    value: top[0]?.value ?? 0,
+    holders: top.map((e) => ({ franchiseId: e.franchiseId, managerName: e.managerName, context: e.context })),
+    leaderboard: board,
+  };
+}
+
+export interface ComputedRecordEntry {
+  definition: ComputedRecordDefinition;
+  value: number;
+  holders: RecordHolderDisplay[];
+  leaderboard: LeaderboardRowDisplay[];
+}
+
+/**
+ * Career points, worst win percentage and lowest playoff run: ranked at
+ * build time from locked seasons (2023 excluded), the same games the
+ * stored career and playoff records use. They have no record_results row.
+ */
+export async function getComputedRecords(): Promise<ComputedRecordEntry[]> {
+  const supabase = createClient();
+  const [{ data: seasons, error }, franchiseNames] = await Promise.all([
+    supabase.from("seasons").select("id, year, is_locked"),
+    getFranchiseNames(),
+  ]);
+  if (error) throw error;
+  const completed = (seasons ?? []).filter((s) => s.is_locked && !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const boards = computedLeaderboards(await loadTeamWeekResults(completed));
+  return COMPUTED_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
 }

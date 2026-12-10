@@ -1,8 +1,9 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
-import { TrophyBadge } from "@/components/TrophyBadge";
-import { getManagers, getChampions } from "@/lib/data/league";
+import { AccoladeBadges } from "@/components/AccoladeBadges";
+import { countsFor, getAccolades, type AccoladesResult } from "@/lib/data/accolades";
+import { getManagers } from "@/lib/data/league";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export const metadata: Metadata = {
@@ -12,10 +13,10 @@ export const metadata: Metadata = {
 
 function ManagerBanner({
   manager,
-  championshipCount,
+  accolades,
 }: {
   manager: Awaited<ReturnType<typeof getManagers>>[number];
-  championshipCount: number;
+  accolades: AccoladesResult;
 }) {
 
   return (
@@ -26,8 +27,8 @@ function ManagerBanner({
       <ManagerPhoto src={managerPhotoSrc(manager.name)} alt={manager.name} initials={managerInitials(manager.name)} />
       <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
         {manager.name}
-        <TrophyBadge count={championshipCount} />
       </span>
+      <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} size="sm" />
       <span className="text-xs text-ivory/75">
         Seasons: {manager.seasonsActive.join(", ")}
       </span>
@@ -42,10 +43,10 @@ function ManagerBanner({
 
 function ManagerGrid({
   managers,
-  championshipCounts,
+  accolades,
 }: {
   managers: Awaited<ReturnType<typeof getManagers>>;
-  championshipCounts: Map<string, number>;
+  accolades: AccoladesResult;
 }) {
   return (
     <div className="flex flex-wrap justify-center gap-6">
@@ -53,7 +54,7 @@ function ManagerGrid({
         <ManagerBanner
           key={manager.franchiseId}
           manager={manager}
-          championshipCount={championshipCounts.get(manager.franchiseId) ?? 0}
+          accolades={accolades}
         />
       ))}
     </div>
@@ -61,11 +62,7 @@ function ManagerGrid({
 }
 
 export default async function ManagersPage() {
-  const [managers, champions] = await Promise.all([getManagers(), getChampions()]);
-  const championshipCounts = new Map<string, number>();
-  for (const c of champions) {
-    championshipCounts.set(c.franchiseId, (championshipCounts.get(c.franchiseId) ?? 0) + 1);
-  }
+  const [managers, accolades] = await Promise.all([getManagers(), getAccolades()]);
 
   const active = managers.filter((m) => !m.inferredRetiredAfterSeason);
   const retired = managers.filter((m) => m.inferredRetiredAfterSeason);
@@ -80,13 +77,13 @@ export default async function ManagersPage() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-subheading text-lg text-gold-300">Active</h2>
-        <ManagerGrid managers={active} championshipCounts={championshipCounts} />
+        <ManagerGrid managers={active} accolades={accolades} />
       </section>
 
       {retired.length > 0 && (
         <section className="flex flex-col gap-3">
           <h2 className="font-subheading text-lg text-ivory/75">Retired</h2>
-          <ManagerGrid managers={retired} championshipCounts={championshipCounts} />
+          <ManagerGrid managers={retired} accolades={accolades} />
         </section>
       )}
     </div>
