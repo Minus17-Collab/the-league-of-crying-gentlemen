@@ -11,6 +11,7 @@ import { getLastSuccessfulSyncAt } from "@/lib/data/league";
 import Image from "next/image";
 import Link from "next/link";
 import { NavLink } from "@/components/NavLink";
+import { MobileNav } from "@/components/MobileNav";
 
 const SITE_URL = "https://www.thecryinggents.org";
 
@@ -110,7 +111,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
                 The League of Crying Gentlemen
               </span>
             </Link>
-            <nav aria-label="Main" className="site-nav flex h-full min-w-0 flex-1 justify-end overflow-x-auto">
+            <nav aria-label="Main" className="site-nav hidden h-full min-w-0 flex-1 justify-end overflow-x-auto md:flex">
               <ul className="flex h-full items-stretch gap-1">
                 {NAV_LINKS.map((link) => (
                   <li key={link.href} className="flex">
@@ -119,6 +120,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
                 ))}
               </ul>
             </nav>
+            <MobileNav links={NAV_LINKS} />
           </div>
         </header>
         <main id="main" className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 py-12">
