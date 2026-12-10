@@ -172,7 +172,9 @@ export function worstAvgMarginOfDefeat(margins: SeasonMargin[]): TiedRecord {
 // win streak and a losing streak (it's neither).
 // ---------------------------------------------------------------
 
-function longestStreaksPerFranchise(
+/** Each franchise's single longest streak of the given type. Exported
+ * so the Hall of Fame can rank the top streaks, not just the record. */
+export function longestStreaksPerFranchise(
   games: TeamWeekResult[],
   type: "win" | "loss",
 ): StreakResult[] {
@@ -369,5 +371,40 @@ export function toughestScheduleAllTime(list: ToughestSchedule[]): TiedRecord {
   return tiedBest(list, (t) => t.opponentPointsSum, "max", (t) => ({
     franchiseId: t.franchiseId,
     context: { seasonYear: t.seasonYear },
+  }));
+}
+
+// ---------------------------------------------------------------
+// Career regular-season record per franchise across every game passed
+// in. Playoff games are ignored. A tie counts half a win in winPct.
+// Same rules as careerRecords() in scripts/compute-records.mjs, which
+// stores the all-time wins/losses/win% records (to be folded into this
+// file by plan P5).
+// ---------------------------------------------------------------
+
+export interface CareerRecord {
+  franchiseId: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  games: number;
+  winPct: number;
+}
+
+export function careerRecords(games: TeamWeekResult[]): CareerRecord[] {
+  const byFranchise = new Map<string, Omit<CareerRecord, "franchiseId" | "winPct">>();
+  for (const g of games) {
+    if (g.isPlayoff) continue;
+    const acc = byFranchise.get(g.franchiseId) ?? { wins: 0, losses: 0, ties: 0, games: 0 };
+    if (g.points > g.opponentPoints) acc.wins += 1;
+    else if (g.points < g.opponentPoints) acc.losses += 1;
+    else acc.ties += 1;
+    acc.games += 1;
+    byFranchise.set(g.franchiseId, acc);
+  }
+  return [...byFranchise.entries()].map(([franchiseId, acc]) => ({
+    franchiseId,
+    ...acc,
+    winPct: acc.games > 0 ? (acc.wins + acc.ties * 0.5) / acc.games : 0,
   }));
 }

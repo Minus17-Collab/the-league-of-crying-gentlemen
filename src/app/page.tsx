@@ -9,6 +9,8 @@ import {
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { ChampionshipBanners } from "@/components/ChampionshipBanners";
 import { TrophyBadge } from "@/components/TrophyBadge";
+import { AccoladeBadges } from "@/components/AccoladeBadges";
+import { countsFor, getAccolades } from "@/lib/data/accolades";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export default async function Home() {
@@ -18,10 +20,11 @@ export default async function Home() {
   // automatically stops pointing at a live, still-changing season and
   // resumes pointing at real final standings once that season locks.
   const latestCompletedSeason = await getMostRecentCompletedSeason();
-  const [standings, managers, champions] = await Promise.all([
+  const [standings, managers, champions, accolades] = await Promise.all([
     latestCompletedSeason ? getStandings(latestCompletedSeason) : Promise.resolve([]),
     getManagers(),
     getChampions(),
+    getAccolades(),
   ]);
   const latestStandings = standings.slice(0, 3);
   const activeManagers = managers.filter(
@@ -114,7 +117,7 @@ export default async function Home() {
               <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-center text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
                 {manager.name}
               </span>
-              <TrophyBadge count={championshipCounts.get(manager.franchiseId) ?? 0} />
+              <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} size="sm" />
             </Link>
           ))}
         </div>
