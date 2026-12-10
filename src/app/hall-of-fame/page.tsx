@@ -325,8 +325,8 @@ export default async function HallOfFame() {
           {accolades.boards.map((b) => (
             <div
               key={b.definition.key}
-              className={`accolade-card flex min-w-0 flex-col gap-3 rounded-xl border bg-charcoal-700 p-5 shadow-lg shadow-black/20 ${
-                b.definition.shame ? "border-burgundy-400/30" : "border-gold-500/30"
+              className={`accolade-card flex min-w-0 flex-col gap-3 rounded-xl border bg-charcoal-700 p-5 ${
+                b.definition.shame ? "border-burgundy-400/30" : "border-gold-500/25"
               }`}
             >
               <div className="flex items-center gap-3">
@@ -334,9 +334,10 @@ export default async function HallOfFame() {
                   {b.definition.icon}
                 </span>
                 <div>
-                  <h3 className={`font-subheading text-lg ${b.definition.shame ? "text-burgundy-200" : "text-gold-400"}`}>
-                    {b.definition.title}
-                  </h3>
+                  <span className={`text-[11px] uppercase tracking-widest ${b.definition.shame ? "text-burgundy-200" : "text-gold-400"}`}>
+                    {b.definition.shame ? "Hall of shame" : "Accolade"}
+                  </span>
+                  <h3 className="font-subheading text-lg text-ivory">{b.definition.title}</h3>
                   <p className="text-xs text-ivory/60">{b.definition.description}</p>
                 </div>
               </div>
@@ -372,8 +373,8 @@ export default async function HallOfFame() {
           <SectionHeading id="awards" title="League awards" />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {awards.map((a) => (
-              <div key={a.id} className="flex flex-col gap-1 rounded-xl border border-gold-500/30 bg-charcoal-700 p-5">
-                <span className="text-xs tracking-widest text-gold-300">
+              <div key={a.id} className="flex flex-col gap-1 rounded-xl border border-gold-500/25 bg-charcoal-700 p-5">
+                <span className="text-[11px] uppercase tracking-widest text-gold-400">
                   {a.year ? `${a.year} — ` : ""}
                   {a.title}
                 </span>

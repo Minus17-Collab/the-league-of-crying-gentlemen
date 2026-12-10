@@ -72,11 +72,11 @@ function contextLabel(context: Record<string, unknown>, sides: [Side, Side] | nu
 function MatchupNames({ sides, className }: { sides: [Side, Side]; className: string }) {
   return (
     <span className={className}>
-      <Link href={`/managers/${sides[0].franchiseId}`} className="hover:underline">
+      <Link href={`/managers/${sides[0].franchiseId}`} className="transition-colors hover:text-amber hover:underline">
         {sides[0].managerName}
       </Link>
-      <span className="font-normal text-ivory/50"> vs </span>
-      <Link href={`/managers/${sides[1].franchiseId}`} className="hover:underline">
+      <span className="text-ivory/40"> vs </span>
+      <Link href={`/managers/${sides[1].franchiseId}`} className="transition-colors hover:text-amber hover:underline">
         {sides[1].managerName}
       </Link>
     </span>
@@ -95,44 +95,34 @@ export function HoldersList({
     return <p className="text-sm text-ivory/60">Not yet computed.</p>;
   }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       {holders.map((holder, i) => {
         const sides = matchupSides(holder);
         const context = contextLabel(holder.context, sides);
         if (sides) {
           return (
-            <div
-              key={`${holder.franchiseId}-${i}`}
-              className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 ${
-                shame ? "border-burgundy-400/40 bg-burgundy-600/20" : "border-gold-500/40 bg-gold-500/10"
-              }`}
-            >
-              <span className="flex items-center gap-2">
+            <div key={`${holder.franchiseId}-${i}`} className="flex flex-col gap-0.5">
+              <span className="flex items-baseline gap-2">
                 <span aria-hidden="true">{shame ? "😢" : "🏆"}</span>
-                <MatchupNames sides={sides} className={`text-base font-semibold ${shame ? "text-burgundy-100" : "text-amber"}`} />
+                <MatchupNames sides={sides} className="font-subheading text-lg text-ivory" />
               </span>
-              {context && <span className="text-right text-xs text-ivory/70">{context}</span>}
+              {context && <span className="pl-7 text-sm text-ivory/60">{context}</span>}
             </div>
           );
         }
         return (
-          <Link
-            key={`${holder.franchiseId}-${i}`}
-            href={`/managers/${holder.franchiseId}`}
-            className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 transition-colors ${
-              shame
-                ? "border-burgundy-400/40 bg-burgundy-600/20 hover:border-burgundy-300 hover:bg-burgundy-600/35"
-                : "border-gold-500/40 bg-gold-500/10 hover:border-amber hover:bg-gold-500/20"
-            }`}
-          >
-            <span className="flex items-center gap-2">
+          <div key={`${holder.franchiseId}-${i}`} className="flex flex-col gap-0.5">
+            <span className="flex items-baseline gap-2">
               <span aria-hidden="true">{shame ? "😢" : "🏆"}</span>
-              <span className={`text-base font-semibold ${shame ? "text-burgundy-100" : "text-amber"}`}>
+              <Link
+                href={`/managers/${holder.franchiseId}`}
+                className="font-subheading text-lg text-ivory transition-colors hover:text-amber hover:underline"
+              >
                 {holder.managerName}
-              </span>
+              </Link>
             </span>
-            {context && <span className="text-right text-xs text-ivory/70">{context}</span>}
-          </Link>
+            {context && <span className="pl-7 text-sm text-ivory/60">{context}</span>}
+          </div>
         );
       })}
     </div>
@@ -216,9 +206,13 @@ export function RecordCard({
 
   return (
     <div
-      className={`record-card flex min-w-0 flex-col gap-3 rounded-xl border bg-charcoal-700 p-5 shadow-lg shadow-black/20 transition ${
-        shame ? "border-burgundy-400/30" : "border-gold-500/30"
-      } ${hasBoard ? "cursor-pointer hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-xl hover:shadow-black/30" : ""}`}
+      className={`record-card group flex min-w-0 flex-col gap-3 rounded-xl border bg-charcoal-700 p-5 transition ${
+        shame ? "border-burgundy-400/30" : "border-gold-500/25"
+      } ${
+        hasBoard
+          ? `cursor-pointer hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/30 ${shame ? "hover:border-burgundy-300" : "hover:border-gold-400"}`
+          : ""
+      }`}
       onClick={(e) => {
         if (!hasBoard) return;
         if ((e.target as HTMLElement).closest("a, button")) return;
@@ -226,13 +220,11 @@ export function RecordCard({
       }}
     >
       <div className="flex flex-col gap-1">
-        {scope && (
-          <span className="text-[0.65rem] font-semibold uppercase tracking-widest text-ivory/50">
-            {scope}
-          </span>
-        )}
+        <span className={`text-[11px] uppercase tracking-widest ${shame ? "text-burgundy-200" : "text-gold-400"}`}>
+          {[scope, shame ? "Hall of shame" : "Hall of glory"].filter(Boolean).join(" \u00b7 ")}
+        </span>
         <div className="flex items-baseline justify-between gap-3">
-          <h3 className={`font-subheading text-lg ${shame ? "text-burgundy-200" : "text-gold-400"}`}>{title}</h3>
+          <h3 className="font-subheading text-lg text-ivory">{title}</h3>
           <span className={`text-2xl font-semibold tabular-nums ${shame ? "text-burgundy-100" : "text-gold-300"}`}>
             {value}
           </span>
@@ -247,11 +239,13 @@ export function RecordCard({
             aria-expanded={open}
             aria-controls={panelId}
             onClick={() => setOpen((o) => !o)}
-            className="mt-auto flex items-center justify-between rounded-md px-1 pt-1 text-xs font-medium uppercase tracking-widest text-ivory/50 transition hover:text-gold-300"
+            className={`mt-auto flex items-center gap-1 self-start text-xs text-ivory/40 transition ${
+              shame ? "group-hover:text-burgundy-200" : "group-hover:text-gold-300"
+            }`}
           >
             <span>{open ? "Hide top 5" : "See top 5"}</span>
-            <span aria-hidden="true" className={`transition-transform ${open ? "rotate-180" : ""}`}>
-              ▾
+            <span aria-hidden="true" className={`transition-transform ${open ? "rotate-90" : ""}`}>
+              →
             </span>
           </button>
           {open && (
