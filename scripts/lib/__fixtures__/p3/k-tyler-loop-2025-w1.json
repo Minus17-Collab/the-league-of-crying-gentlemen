@@ -1,0 +1,15 @@
+{
+  "player": "Tyler Loop",
+  "position": "K",
+  "week": 1,
+  "source": "2025 week 1: stat_lines from data/history/boxscore-stats-2025.json (mapped stat_keys only), espnAppliedTotal from data/history/rosters-2025.json weekPoints. 2025 scoring config is identical to 2026's.",
+  "espnAppliedTotal": 13,
+  "statLines": [
+    { "stat_key": "fg_40_49", "value": 1 },
+    { "stat_key": "fg_made", "value": 2 },
+    { "stat_key": "xp_made", "value": 4 },
+    { "stat_key": "xp_missed", "value": 1 },
+    { "stat_key": "fg_50_59", "value": 1 },
+    { "stat_key": "fg_made_yards", "value": 101 }
+  ]
+}

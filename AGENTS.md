@@ -42,7 +42,8 @@ gitignored `.next/types`, so a clean checkout has no such types without it.
 
 Three workflows: `ci.yml` (PR status check), `deploy.yml` (push to `main` →
 Pages), `sync.yml` (scheduled ESPN sync). Node 22 is a hard floor — pnpm 11
-requires >= 22.13.
+requires >= 22.13, and the sync/fill scripts import `.ts` modules through
+Node's built-in type stripping, which needs >= 22.18.
 
 Non-secret config comes from the Actions `vars` context
 (`NEXT_PUBLIC_SUPABASE_URL`, `ESPN_LEAGUE_ID`); everything else from `secrets`.

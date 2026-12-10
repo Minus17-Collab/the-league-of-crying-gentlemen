@@ -27,7 +27,7 @@ memory store, so everything here is file-based and version controlled.
 |------|-------|--------|
 | Actions `vars` | `NEXT_PUBLIC_SUPABASE_URL`, `ESPN_LEAGUE_ID` | `113543e` |
 | Actions `secrets` | `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ESPN_SWID`, `ESPN_S2` | `113543e` |
-| Node floor | 22 (pnpm 11.21.0 requires >= 22.13) | `01379e7` |
+| Node floor | 22 (pnpm 11.21.0 requires >= 22.13; sync/fill `.ts` imports via type stripping need >= 22.18) | `01379e7`, plan P3 |
 | Custom domain | thecryinggents.org (CNAME written in `deploy.yml`) | `d38101e` |
 | Sync schedule | Tue 10pm US Eastern, dual UTC cron + hour guard | `5dd17a0` |
 | Seasons in DB | 2023, 2024, 2025; 2023 excluded from records (8 teams, different scoring) | `~/.devin/plans/plan-5d0752e042f87998.md` |
@@ -52,4 +52,4 @@ this one is files-only.
 
 ---
 
-*Last updated: 2026-08-28*
+*Last updated: 2026-12-10*

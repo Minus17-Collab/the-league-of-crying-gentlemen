@@ -60,3 +60,31 @@ A starter-sum mismatch is more than 0.01 for any team-week. That's a scoring que
 
 ## Owner decision (2026-12-08): Q1 = Option A. Compute with `computePoints`, and use ESPN `appliedTotal` only as the cross-check. This plan is unblocked once P2 lands.
 
+
+
+## Execution context (Claude, 2026-12-10). Read this before starting; it OVERRIDES earlier sections where they conflict.
+
+- **Work only in `C:\Users\MinusPC\CascadeProjects\ffw-p3`** (a git worktree on branch `claude/p3-lineup-points`, made from the latest `origin/main` at 4748897). Do NOT edit files in `C:\Users\MinusPC\CascadeProjects\Fantasy Football Website`; that checkout is stale. Claims still go through `py tools/agents/coord.py` in the main checkout, using repo-relative paths.
+- **No database writes and no commits.** Your session can't run commands, so Claude runs every check. Write code and tests only.
+- **DB as of 2026-12-10 12:45 UTC:** 2026 `lineup_entries` weeks 1-14 hold 2,388 rows, all `points IS NULL` (about 170 per week, 90 starters per week). `stat_lines` 2026 exist for weeks 1-13 (week 12: 838 rows, week 13: 778). Matchups for weeks 1-13 are final; week 14 is not.
+- **The scoring function:** import `computePoints` from `src/lib/scoring/engine.ts`. `scripts/check-integrity.ts` is the working example of a `.ts` script run with `node --env-file=.env.local <file>.ts` (Node 24 strips types). Do NOT copy the engine and do NOT edit the inline copy in `validate-scoring.mjs` (that belongs to P5). Rule coverage (M-05): read the stat-key mapping from `src/lib/providers/espn/mappings.ts`. Don't duplicate it.
+- **`scripts/fill-lineup-points.ts` must have a planning mode:** `--out <file>` computes every row for `--year 2026 --weeks 1-13` (default: all final weeks), writes `{ rows: [{ lineup_entry_id, week, team_espn_id, player_id, is_starter, points, espn_applied_total }], starterSums: [{ week, team_espn_id, ours, matchup_score, diff }], zeroStatStarters: [...], espnMismatches: [...] }` to the file, and writes NOTHING to the DB. Block writes there with `dryRunFetch` from `scripts/lib/sync-helpers.mjs` (non-GET requests to Supabase throw). Without `--out`, it updates `lineup_entries.points` only, by id, only for unlocked seasons (check `seasons.is_locked` and refuse a locked one), in batches.
+- **The ESPN cross-check (`espn_applied_total`):** use the archived or fetched `mBoxscore&scoringPeriodId=W` (see `statRowsForWeek` in `scripts/lib/sync-helpers.mjs`; it already returns `appliedTotal`).
+- **`sync-espn.mjs`:** after the stats step, call the same fill logic for the weeks it just synced. Put the logic in a module both can import. `sync-espn.mjs` is `.mjs`, so the shared fill module has to be importable from `.mjs`: either convert the sync call site to spawn the `.ts` script, or keep the shared module as `.ts` and run the sync with type stripping. Pick the smaller change, explain it in your UPDATE, and keep `pnpm typecheck` green.
+- **`compute-draft-grades.mjs`:** add `--dry-run --year Y` (in memory, prints JSON, bypasses the locked-only filter in memory only), and fail loudly when a final week has null points (Correction 5).
+- **Files you may edit or create:** `scripts/fill-lineup-points.ts`, a shared module under `scripts/lib/` (`lineup-points.ts`, plus its test `lineup-points.test.ts` with `// @vitest-environment node`), `scripts/sync-espn.mjs` (stats step call site only), `scripts/compute-draft-grades.mjs`, and fixtures under `scripts/lib/__fixtures__/p3/` (QB, K and D/ST player-weeks: stat lines, rules and ESPN appliedTotal; no member ids or names beyond player names).
+- **Do NOT touch:** `src/**` (import only), migrations, `.github/**`, `validate-scoring.mjs`, other scripts.
+- **STOP (send Claude a QUESTION)** on anything in "STOP and ask if" above, on any unmapped rule key, or if a design choice above doesn't fit the code.
+- **When done:** release claims and send Claude an UPDATE listing files, test names and the exact commands Claude should run.
+
+
+## Owner decision (2026-12-10 14:30 UTC). This OVERRIDES Correction 4 above and the Devin Opus review's item 4.
+A starter with zero `stat_lines` in a final week scores 0 and is listed in the run log. It is no longer a STOP. An independent check on ESPN showed that all 33 such starters in weeks 1-13 were real zeros: 11 on bye, 19 inactive and 3 with no scoring stat. The hard STOPs that remain are a starter-sum mismatch over 0.01 and an UNKNOWN position.
+
+## Result (2026-12-10)
+- `sync-espn.mjs --backfill-stats` refreshed 2026 stat lines for weeks 1-13 (9,553 rows to 10,146; the old sync had missed late games) and filled points.
+- 2,216 lineup rows in weeks 1-13 are filled, 22,484.78 points in total.
+- SQL tests 2 and 3: 0 null rows in final weeks, and 0 starter-sum mismatches over 130 team-weeks.
+- `compute-draft-grades --dry-run --year 2026`: 0 null final weeks. 158 of 160 picks have season_points; the other 2 never appeared in a lineup.
+- `check-integrity.ts`: passed.
+- Backups taken before the write are in `.agents/backups/` (git-ignored): `stat_lines-2026-before-p3-2026-12-10.json` and `lineup_entries-all-before-p3-2026-12-10.json`.
