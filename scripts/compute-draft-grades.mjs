@@ -16,19 +16,38 @@
 // Run with:
 //   node --env-file=.env.local scripts/fetch-historical-adp.mjs   (once)
 //   node --env-file=.env.local scripts/compute-draft-grades.mjs
+//   node --env-file=.env.local scripts/compute-draft-grades.mjs --dry-run --year 2026
+//       in-memory only: grades that season's picks without the
+//       locked-only filter, prints the rows as JSON, writes nothing
+//       (plan P3 — a null-points check fires loudly first, see below).
 
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
+import { dryRunFetch } from "./lib/sync-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 
+const DRY_RUN = process.argv.includes("--dry-run");
+const yearFlagIndex = process.argv.indexOf("--year");
+const YEAR = yearFlagIndex >= 0 ? Number(process.argv[yearFlagIndex + 1]) : null;
+if (yearFlagIndex >= 0 && !Number.isInteger(YEAR)) {
+  console.error("--year requires a number.");
+  process.exit(1);
+}
+
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
-  { auth: { autoRefreshToken: false, persistSession: false } },
+  {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global:
+      DRY_RUN && process.env.NEXT_PUBLIC_SUPABASE_URL
+        ? { fetch: dryRunFetch(process.env.NEXT_PUBLIC_SUPABASE_URL, fetch) }
+        : undefined,
+  },
 );
 
 function log(...args) {
@@ -274,13 +293,21 @@ async function fetchAllRows(query, orderBy) {
 async function main() {
   log("loading locked seasons, draft picks, players, lineup entries...");
 
-  const { data: seasons, error: seasonsErr } = await supabase
-    .from("seasons")
-    .select("id, year, is_locked")
-    .eq("is_locked", true);
+  // --dry-run --year bypasses the locked-only filter in memory only:
+  // dryRunFetch still rejects any write, so an in-flight season can be
+  // previewed without touching draft_pick_grades. Write mode stays
+  // locked-only; --year there just narrows which locked year is graded.
+  let seasonsQuery = supabase.from("seasons").select("id, year, is_locked");
+  if (DRY_RUN && YEAR != null) {
+    seasonsQuery = seasonsQuery.eq("year", YEAR);
+  } else {
+    seasonsQuery = seasonsQuery.eq("is_locked", true);
+    if (YEAR != null) seasonsQuery = seasonsQuery.eq("year", YEAR);
+  }
+  const { data: seasons, error: seasonsErr } = await seasonsQuery;
   if (seasonsErr) throw seasonsErr;
   if (!seasons || seasons.length === 0) {
-    log("no locked seasons found — nothing to grade.");
+    log(YEAR != null ? `no season ${YEAR} in scope — nothing to grade.` : "no locked seasons found — nothing to grade.");
     return;
   }
   const seasonIds = seasons.map((s) => s.id);
@@ -310,7 +337,7 @@ async function main() {
   const lineupEntries = await fetchAllRows(
     supabase
       .from("lineup_entries")
-      .select("player_id, team_id, points")
+      .select("player_id, team_id, week, points")
       .in("team_id", teams.map((t) => t.id)),
     "id",
   );
@@ -325,6 +352,45 @@ async function main() {
     seasonPointsByPlayerSeason.set(
       key,
       (seasonPointsByPlayerSeason.get(key) ?? 0) + entry.points,
+    );
+  }
+
+  // Fail loudly on null points in final weeks (P3): a null row in a
+  // played week silently undercounts season_points. Final (season, week)
+  // = every matchup in it is_final — mirror of checks.ts finalWeeks
+  // (this file stays plain JS; keep the two in sync).
+  const matchups = await fetchAllRows(
+    supabase
+      .from("matchups")
+      .select("season_id, week, is_final")
+      .in("season_id", seasonIds),
+    "id",
+  );
+  const weekFinal = new Map();
+  for (const m of matchups) {
+    const key = `${m.season_id}:${m.week}`;
+    weekFinal.set(key, (weekFinal.get(key) ?? true) && m.is_final);
+  }
+  const finalWeekSet = new Set(
+    [...weekFinal].filter(([, ok]) => ok).map(([key]) => key),
+  );
+  const nullPointsFinalWeeks = new Map();
+  for (const entry of lineupEntries) {
+    if (entry.points != null) continue;
+    const seasonId = seasonIdByTeamId.get(entry.team_id);
+    if (!seasonId || !finalWeekSet.has(`${seasonId}:${entry.week}`)) continue;
+    const key = `${seasonId}:${entry.week}`;
+    nullPointsFinalWeeks.set(key, (nullPointsFinalWeeks.get(key) ?? 0) + 1);
+  }
+  const nullPointReport = [...nullPointsFinalWeeks].map(([key, count]) => {
+    const [seasonId, week] = key.split(":");
+    return { season_id: seasonId, year: yearBySeasonId.get(seasonId), week: Number(week), rows: count };
+  });
+  if (!DRY_RUN && nullPointReport.length > 0) {
+    throw new Error(
+      `lineup_entries.points is null on ${nullPointReport.reduce((n, r) => n + r.rows, 0)} rows in final weeks ` +
+        JSON.stringify(nullPointReport) +
+        " — run scripts/fill-lineup-points.ts first (P3).",
     );
   }
 
@@ -402,6 +468,21 @@ async function main() {
       draft_night_grade: draftNight.draftNightGrade,
     };
   });
+
+  if (DRY_RUN) {
+    console.log(
+      JSON.stringify(
+        { years: seasons.map((s) => s.year), nullPointsInFinalWeeks: nullPointReport, rows },
+        null,
+        2,
+      ),
+    );
+    if (nullPointReport.length > 0) {
+      warn("final (season, week)s still have null lineup points — the P3 fill is not complete.");
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   log("upserting", rows.length, "draft_pick_grades rows...");
   const chunkSize = 500;

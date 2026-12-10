@@ -1,0 +1,28 @@
+{
+  "player": "Bills D/ST",
+  "position": "DST",
+  "week": 1,
+  "source": "2025 week 1: stat_lines from data/history/boxscore-stats-2025.json (mapped stat_keys only; PA/YA bands arrive as 0/1 flags), espnAppliedTotal from data/history/rosters-2025.json weekPoints. 2025 scoring config is identical to 2026's.",
+  "espnAppliedTotal": -2,
+  "statLines": [
+    { "stat_key": "def_pa_0", "value": 0 },
+    { "stat_key": "def_pa_1_6", "value": 0 },
+    { "stat_key": "def_pa_7_13", "value": 0 },
+    { "stat_key": "def_pa_14_17", "value": 0 },
+    { "stat_key": "def_pa_28_34", "value": 0 },
+    { "stat_key": "def_pa_35_45", "value": 1 },
+    { "stat_key": "def_pa_46_plus", "value": 0 },
+    { "stat_key": "def_yds_lt100", "value": 0 },
+    { "stat_key": "def_yds_100_199", "value": 0 },
+    { "stat_key": "def_yds_200_299", "value": 0 },
+    { "stat_key": "def_yds_350_399", "value": 0 },
+    { "stat_key": "def_yds_400_449", "value": 1 },
+    { "stat_key": "def_yds_450_499", "value": 0 },
+    { "stat_key": "def_yds_500_549", "value": 0 },
+    { "stat_key": "def_yds_550_plus", "value": 0 },
+    { "stat_key": "def_fum_rec", "value": 1 },
+    { "stat_key": "def_sack", "value": 2 },
+    { "stat_key": "def_kr_yd", "value": 193 },
+    { "stat_key": "def_tackles", "value": 52 }
+  ]
+}
