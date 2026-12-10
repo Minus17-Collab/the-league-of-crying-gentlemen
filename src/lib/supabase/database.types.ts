@@ -644,10 +644,12 @@ export type Database = {
           divisions: Json | null
           draft_type: string | null
           espn_league_id: string | null
+          exclude_from_alltime: boolean
           id: string
           is_locked: boolean
           keeper_count: number | null
           league_id: string
+          lock_pending_at: string | null
           playoff_matchup_period_length: number | null
           playoff_teams: number
           regular_weeks: number
@@ -658,10 +660,12 @@ export type Database = {
           divisions?: Json | null
           draft_type?: string | null
           espn_league_id?: string | null
+          exclude_from_alltime?: boolean
           id?: string
           is_locked?: boolean
           keeper_count?: number | null
           league_id: string
+          lock_pending_at?: string | null
           playoff_matchup_period_length?: number | null
           playoff_teams?: number
           regular_weeks?: number
@@ -672,10 +676,12 @@ export type Database = {
           divisions?: Json | null
           draft_type?: string | null
           espn_league_id?: string | null
+          exclude_from_alltime?: boolean
           id?: string
           is_locked?: boolean
           keeper_count?: number | null
           league_id?: string
+          lock_pending_at?: string | null
           playoff_matchup_period_length?: number | null
           playoff_teams?: number
           regular_weeks?: number

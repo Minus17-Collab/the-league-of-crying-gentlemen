@@ -753,9 +753,10 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
     .sort((a, b) => (a.voe ?? 0) - (b.voe ?? 0) || a.year - b.year || a.overallPick - b.overallPick)
     .slice(0, 5);
 
-  // Rivalries: reuses the same regular-season, non-2023 matchup data as
-  // /h2h (getHeadToHead), scoped down to this one franchise's opponents,
-  // sorted by games played (most-played rivalry first).
+  // Rivalries: reuses the same regular-season, non-excluded matchup data
+  // as /h2h (getHeadToHead, which honors seasons.exclude_from_alltime),
+  // scoped down to this one franchise's opponents, sorted by games
+  // played (most-played rivalry first).
   const h2h = await getHeadToHead();
   const myRow = h2h.find((r) => r.franchiseId === franchiseId);
   const rivalries: ManagerRivalry[] = myRow
@@ -828,7 +829,9 @@ export interface HeadToHeadRow {
  * haven't finished yet are ignored entirely, not just games missing a
  * score -- ESPN reports an in-progress week as `0-0` (not null) until it
  * locks, and without the `is_final` check that reads as a played tie for
- * every matchup in the current week, every week, until the season ends. */
+ * every matchup in the current week, every week, until the season ends.
+ * Seasons flagged `exclude_from_alltime` (2023) don't count toward the
+ * matrix at all -- see migration 20261210000001_season_lock.sql. */
 export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
   const supabase = createClient();
   // All-time regular-season matchups grow ~70 a season, so page them.
@@ -847,14 +850,16 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
         .range(from, to),
     ),
     supabase.from("teams").select("id, franchise_id, season_id"),
-    supabase.from("seasons").select("id, year"),
+    supabase.from("seasons").select("id, year, exclude_from_alltime"),
     supabase.from("franchises").select("id, display_name, retired_season"),
   ]);
   if (teamsErr) throw teamsErr;
   if (seasonsErr) throw seasonsErr;
   if (franchisesErr) throw franchisesErr;
 
-  const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
+  const excludedSeasonIds = new Set(
+    (seasons ?? []).filter((s) => s.exclude_from_alltime).map((s) => s.id),
+  );
   const nameByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.display_name]));
   const retiredByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.retired_season != null]));
   const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
@@ -887,8 +892,7 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
   }
 
   for (const m of matchups) {
-    const year = yearBySeasonId.get(m.season_id);
-    if (year === 2023) continue;
+    if (excludedSeasonIds.has(m.season_id)) continue;
     const homeId = franchiseByTeamId.get(m.home_team_id);
     const awayId = franchiseByTeamId.get(m.away_team_id);
     if (!homeId || !awayId || homeId === awayId) continue;
