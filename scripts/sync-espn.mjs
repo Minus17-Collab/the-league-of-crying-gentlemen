@@ -31,6 +31,7 @@ import {
   assertNotShrinking,
   buildPlayerLinkTuples,
   buildRunMessage,
+  buildTradeRows,
   buildTransactionRows,
   championshipWeek,
   dryRunFetch,
@@ -321,6 +322,16 @@ function logWrite(message) {
 
 async function espnForWeek(year, week, view) {
   const url = `${BASE_URL}/seasons/${year}/segments/0/leagues/${LEAGUE_ID}?scoringPeriodId=${week}&view=${view}`;
+  const res = await fetchWithRetry(url, { headers: headers() });
+  if (!res.ok) throw new Error(`ESPN fetch failed: ${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+// Same view without a scoringPeriodId: ESPN answers with the latest
+// period, which is the trailing "week: null" snapshot buildTradeRows
+// diffs against the last numbered week.
+async function espnLatest(year, view) {
+  const url = `${BASE_URL}/seasons/${year}/segments/0/leagues/${LEAGUE_ID}?view=${view}`;
   const res = await fetchWithRetry(url, { headers: headers() });
   if (!res.ok) throw new Error(`ESPN fetch failed: ${res.status} ${res.statusText}`);
   return res.json();
@@ -655,7 +666,26 @@ async function syncTransactions(seasonId, year, teamIdByExternal, fetchWeeks) {
     payloads.push(league);
   }
 
-  const built = buildTransactionRows(...payloads);
+  // Trade rows come from roster diffs (P2b): the snapshot range starts one
+  // week before the earliest fetched week so a trade landing exactly on it
+  // still shows up as a move. The trailing null-week snapshot is ESPN's
+  // latest roster, which catches moves into the upcoming week.
+  const rosterWeeks = [];
+  for (let w = Math.max(1, Math.min(...fetchWeeks) - 1); w <= Math.max(...fetchWeeks); w++) {
+    rosterWeeks.push(w);
+  }
+  const snapshots = [];
+  for (const week of rosterWeeks) {
+    const league = await espnForWeek(year, week, "mRoster");
+    await archive(year, `transactions-rosters-week-${week}`, league);
+    snapshots.push({ week, payload: league });
+  }
+  const latestRoster = await espnLatest(year, "mRoster");
+  await archive(year, "transactions-rosters-latest", latestRoster);
+  snapshots.push({ week: null, payload: latestRoster });
+
+  const trades = buildTradeRows(snapshots, ...payloads);
+  const built = [...buildTransactionRows(...payloads), ...trades.rows];
   const inserts = built.map((r) => ({
     season_id: seasonId,
     external_id: r.externalId,
@@ -692,7 +722,10 @@ async function syncTransactions(seasonId, year, teamIdByExternal, fetchWeeks) {
     if (upsertErr) throw upsertErr;
   }
 
-  logWrite(`${inserts.length} transactions for ${year} (fetched weeks ${fetchWeeks.join(", ")})`);
+  logWrite(
+    `${inserts.length} transactions for ${year} (fetched weeks ${fetchWeeks.join(", ")}; ` +
+      `${trades.unmatchedMoves.length} unmatched roster moves, ${trades.unusedAccepts.length} unused trade accepts)`,
+  );
   return inserts.length;
 }
 

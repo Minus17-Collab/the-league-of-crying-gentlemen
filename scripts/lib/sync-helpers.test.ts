@@ -5,6 +5,7 @@ import {
   assertNotShrinking,
   buildPlayerLinkTuples,
   buildRunMessage,
+  buildTradeRows,
   buildTransactionRows,
   championshipWeek,
   classifyTransaction,
@@ -366,21 +367,17 @@ describe("classifyTransaction", () => {
 });
 
 describe("buildTransactionRows", () => {
-  it("fills a trade's counterparty and items from the rest of its lifecycle", () => {
+  it("emits no trade rows for a full PROPOSAL/ACCEPT/UPHOLD lifecycle (P2b)", () => {
     const proposal = {
       id: "p1", type: "TRADE_PROPOSAL", status: "EXECUTED", teamId: 2, scoringPeriodId: 9,
       items: [{ type: "TRADE", fromTeamId: 2, toTeamId: 6 }, { type: "TRADE", fromTeamId: 6, toTeamId: 2 }],
     };
     const accept = { id: "a1", type: "TRADE_ACCEPT", teamId: 6, relatedTransactionId: "p1", scoringPeriodId: 9, items: [] };
     const uphold = { id: "u1", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 2, relatedTransactionId: "p1", scoringPeriodId: 9, items: [] };
-    const withProposal = buildTransactionRows({ transactions: [proposal, accept, uphold] });
-    expect(withProposal).toHaveLength(1);
-    expect(withProposal[0].counterpartyExternalId).toBe("6");
-    expect(withProposal[0].details.items).toHaveLength(2);
-    // Real ESPN data: the proposal can be missing from every fetched week.
-    const noProposal = buildTransactionRows({ transactions: [accept, uphold] });
-    expect(noProposal).toHaveLength(1);
-    expect(noProposal[0].counterpartyExternalId).toBe("6");
+    // Trade rows come from buildTradeRows (roster diffs), never from the
+    // lifecycle records: UPHOLD is a league vote whose teamId is a voter.
+    expect(buildTransactionRows({ transactions: [proposal, accept, uphold] })).toHaveLength(0);
+    expect(buildTransactionRows({ transactions: [accept, uphold] })).toHaveLength(0);
   });
 
   const tx = (over: Record<string, unknown>) => ({
@@ -414,7 +411,7 @@ describe("buildTransactionRows", () => {
     expect(rows.find((r) => r.externalId === "a")?.week).toBe(7);
   });
 
-  it("collapses an executed trade lifecycle to one row per trade", () => {
+  it("emits no row for an executed trade lifecycle (P2b)", () => {
     const items = [
       { type: "TRADE", fromTeamId: 1, toTeamId: 2, playerId: 11 },
       { type: "TRADE", fromTeamId: 2, toTeamId: 1, playerId: 22 },
@@ -429,12 +426,8 @@ describe("buildTransactionRows", () => {
       },
     ];
     const rows = buildTransactionRows(...payloads);
-    const trades = rows.filter((r) => r.type === "trade");
-    expect(trades).toHaveLength(1);
-    expect(trades[0]?.externalId).toBe("u1");
-    expect(trades[0]?.week).toBe(8);
-    expect(trades[0]?.counterpartyExternalId).toBe("2");
-    expect(trades[0]?.details.tradeGroupId).toBe("p1");
+    expect(rows.filter((r) => r.type === "trade")).toHaveLength(0);
+    expect(rows).toHaveLength(0);
   });
 
   it("produces no row for a declined or merely proposed trade", () => {
@@ -519,5 +512,170 @@ describe("statRowsForWeek", () => {
     // statSourceId 1 (projections) and other matchup periods are excluded
     expect(JSON.stringify(w13)).not.toContain("999");
     expect(w13.map((r) => r.externalId)).not.toContain("300");
+  });
+});
+
+describe("buildTradeRows", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const T0 = Date.UTC(2026, 9, 1);
+
+  const snap = (week: number | null, rosters: Record<number, number[]>) => ({
+    week,
+    payload: {
+      teams: Object.entries(rosters).map(([id, players]) => ({
+        id: Number(id),
+        roster: { entries: players.map((playerId) => ({ playerId })) },
+      })),
+    },
+  });
+
+  it("attributes a trade to the roster-diff parties, never an UPHOLD voter", () => {
+    const transactions = [
+      { id: "acc-1", type: "TRADE_ACCEPT", teamId: 2, relatedTransactionId: "R", scoringPeriodId: 5, proposedDate: T0 },
+      { id: "u-2", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 2, relatedTransactionId: "R", scoringPeriodId: 5 },
+      { id: "u-6", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 6, relatedTransactionId: "R", scoringPeriodId: 5 },
+      { id: "u-7", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 7, relatedTransactionId: "R", scoringPeriodId: 5 },
+    ];
+    const snapshots = [
+      snap(4, { 1: [999], 2: [101], 7: [202] }),
+      snap(5, { 1: [999], 2: [202], 7: [101] }),
+    ];
+    const { rows, unmatchedMoves, unusedAccepts } = buildTradeRows(snapshots, { transactions });
+    expect(unmatchedMoves).toEqual([]);
+    expect(unusedAccepts).toEqual([]);
+    expect(rows.map((r) => r.externalId).sort()).toEqual(["R:2", "R:7"]);
+    const side2 = rows.find((r) => r.externalId === "R:2");
+    const side7 = rows.find((r) => r.externalId === "R:7");
+    expect(side2).toMatchObject({
+      type: "trade",
+      teamExternalId: "2",
+      counterpartyExternalId: "7",
+      week: 5,
+      faabSpent: null,
+      occurredAt: new Date(T0).toISOString(),
+    });
+    expect(side2?.details.trade_id).toBe("R");
+    expect(side2?.details.tradeGroupId).toBe("R");
+    expect(side2?.details.source).toBe("roster-diff");
+    expect(side2?.details.acceptIds).toEqual(["acc-1"]);
+    expect(side2?.details.received).toEqual([202]);
+    expect(side2?.details.sent).toEqual([101]);
+    expect(side2?.details.items).toHaveLength(2);
+    expect(side7).toMatchObject({ teamExternalId: "7", counterpartyExternalId: "2", week: 5 });
+    expect(side7?.details.received).toEqual([101]);
+    expect(side7?.details.sent).toEqual([202]);
+    for (const row of rows) {
+      expect(row.teamExternalId).not.toBe("6");
+      expect(row.counterpartyExternalId).not.toBe("6");
+    }
+  });
+
+  it("does not turn a waiver pickup into a trade", () => {
+    const transactions = [
+      {
+        id: "w-1", type: "WAIVER", status: "EXECUTED", teamId: 4, scoringPeriodId: 5,
+        items: [{ type: "ADD", playerId: 303, toTeamId: 4 }],
+      },
+    ];
+    const snapshots = [snap(4, { 3: [303], 4: [] }), snap(5, { 3: [], 4: [303] })];
+    const { rows, unmatchedMoves } = buildTradeRows(snapshots, { transactions });
+    expect(rows).toEqual([]);
+    expect(unmatchedMoves).toEqual([]);
+  });
+
+  it("does not let an ADD in a later week hide a trade move (P2b review)", () => {
+    // Player 416 is traded 5 -> 10 in the wk4->5 window; team 10 re-adds him
+    // on waivers in week 8. The week-8 ADD must not explain the wk4->5 move.
+    const transactions = [
+      { id: "acc-t", type: "TRADE_ACCEPT", teamId: 5, relatedTransactionId: "tT", scoringPeriodId: 5, proposedDate: T0 },
+      {
+        id: "w-later", type: "WAIVER", status: "EXECUTED", teamId: 10, scoringPeriodId: 8,
+        items: [{ type: "ADD", playerId: 416, toTeamId: 10 }],
+      },
+    ];
+    const snapshots = [
+      snap(4, { 5: [416, 505], 10: [1010] }),
+      snap(5, { 5: [1010], 10: [416, 505] }),
+    ];
+    const { rows, unmatchedMoves } = buildTradeRows(snapshots, { transactions });
+    expect(unmatchedMoves).toEqual([]);
+    expect(rows.map((r) => r.externalId).sort()).toEqual(["tT:10", "tT:5"]);
+    const side10 = rows.find((r) => r.externalId === "tT:10");
+    expect(side10?.details.items).toHaveLength(3);
+    expect(side10?.details.received).toEqual(expect.arrayContaining([416, 505]));
+  });
+
+  it("does not match a candidate whose accepts all come from teams outside the move's pair", () => {
+    const transactions = [
+      { id: "acc-o", type: "TRADE_ACCEPT", teamId: 3, relatedTransactionId: "tO", scoringPeriodId: 7, proposedDate: T0 },
+    ];
+    const snapshots = [snap(6, { 1: [111], 8: [888] }), snap(7, { 1: [888], 8: [111] })];
+    const { rows, unmatchedMoves, unusedAccepts } = buildTradeRows(snapshots, { transactions });
+    expect(rows).toEqual([]);
+    expect(unmatchedMoves).toHaveLength(1);
+    expect(unmatchedMoves[0]?.teams).toEqual([1, 8]);
+    expect(unusedAccepts).toEqual(["tO"]);
+  });
+
+  it("skips an item-bearing candidate whose items point at other teams", () => {
+    const transactions = [
+      {
+        id: "acc-a", type: "TRADE_ACCEPT", status: "EXECUTED", teamId: 3,
+        relatedTransactionId: "tA", scoringPeriodId: 4, proposedDate: T0,
+        items: [{ type: "TRADE", playerId: 555, fromTeamId: 3, toTeamId: 10 }],
+      },
+      { id: "acc-b", type: "TRADE_ACCEPT", teamId: 7, relatedTransactionId: "tB", scoringPeriodId: 4, proposedDate: T0 },
+    ];
+    const snapshots = [snap(3, { 3: [301], 7: [701] }), snap(4, { 3: [701], 7: [301] })];
+    const { rows, unmatchedMoves, unusedAccepts } = buildTradeRows(snapshots, { transactions });
+    expect(unmatchedMoves).toEqual([]);
+    expect(unusedAccepts).toEqual(["tA"]);
+    expect(rows.map((r) => r.externalId).sort()).toEqual(["tB:3", "tB:7"]);
+    expect(rows[0]?.details.transactionId).toBe("tB");
+  });
+
+  it("prefers the candidate with the latest accept proposedDate", () => {
+    const transactions = [
+      { id: "acc-c", type: "TRADE_ACCEPT", teamId: 10, relatedTransactionId: "tC", scoringPeriodId: 4, proposedDate: T0 },
+      { id: "acc-d", type: "TRADE_ACCEPT", teamId: 10, relatedTransactionId: "tD", scoringPeriodId: 5, proposedDate: T0 + 9 * DAY_MS },
+    ];
+    const snapshots = [snap(4, { 5: [505], 10: [1010] }), snap(5, { 5: [1010], 10: [505] })];
+    const { rows, unmatchedMoves, unusedAccepts } = buildTradeRows(snapshots, { transactions });
+    expect(unmatchedMoves).toEqual([]);
+    expect(unusedAccepts).toEqual(["tC"]);
+    expect(rows.map((r) => r.externalId).sort()).toEqual(["tD:10", "tD:5"]);
+    expect(rows[0]?.week).toBe(5);
+    expect(rows[0]?.occurredAt).toBe(new Date(T0 + 9 * DAY_MS).toISOString());
+  });
+
+  it("reports a roster move with no accept as unmatched instead of writing a row", () => {
+    const snapshots = [snap(6, { 1: [111], 8: [888] }), snap(7, { 1: [888], 8: [111] })];
+    const { rows, unmatchedMoves } = buildTradeRows(snapshots, { transactions: [] });
+    expect(rows).toEqual([]);
+    expect(unmatchedMoves).toHaveLength(1);
+    expect(unmatchedMoves[0]).toMatchObject({ fromWeek: 6, toWeek: 7, teams: [1, 8] });
+    expect(unmatchedMoves[0]?.items).toHaveLength(2);
+  });
+
+  it("lists an accept with no roster move among unusedAccepts", () => {
+    const transactions = [
+      { id: "acc-x", type: "TRADE_ACCEPT", teamId: 4, relatedTransactionId: "tX", scoringPeriodId: 9, proposedDate: T0 },
+    ];
+    const snapshots = [snap(8, { 4: [401], 5: [501] }), snap(9, { 4: [401], 5: [501] })];
+    const { rows, unmatchedMoves, unusedAccepts } = buildTradeRows(snapshots, { transactions });
+    expect(rows).toEqual([]);
+    expect(unmatchedMoves).toEqual([]);
+    expect(unusedAccepts).toEqual(["tX"]);
+  });
+
+  it("treats the week-null latest snapshot as the week after the last numbered one", () => {
+    const transactions = [
+      { id: "acc-l", type: "TRADE_ACCEPT", teamId: 6, relatedTransactionId: "tL", scoringPeriodId: 15, proposedDate: T0 },
+    ];
+    const snapshots = [snap(14, { 6: [606], 9: [909] }), snap(null, { 6: [909], 9: [606] })];
+    const { rows, unmatchedMoves } = buildTradeRows(snapshots, { transactions });
+    expect(unmatchedMoves).toEqual([]);
+    expect(rows.map((r) => r.externalId).sort()).toEqual(["tL:6", "tL:9"]);
+    expect(rows[0]?.week).toBe(15);
   });
 });

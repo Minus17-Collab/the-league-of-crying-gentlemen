@@ -287,8 +287,11 @@ export function buildPlayerLinkTuples(missingIds, rosterEntries) {
 
 /**
  * @typedef {{ type?: string, fromTeamId?: number, toTeamId?: number, playerId?: number, fromLineupSlotId?: number, toLineupSlotId?: number }} EspnTxItem
+ * @typedef {{ playerId: number, fromTeamId: number, toTeamId: number }} TradeMoveItem
+ * @typedef {{ fromWeek: number | null, toWeek: number, teams: [number, number], items: TradeMoveItem[] }} TradeMove
  * @typedef {{ id: string | number, type?: string, status?: string, isPending?: boolean, teamId?: string | number | null, relatedTransactionId?: string | number | null, scoringPeriodId?: number, bidAmount?: number, processDate?: number, proposedDate?: number, items?: EspnTxItem[] }} EspnTransaction
- * @typedef {{ externalId: string, week: number | null, type: "waiver" | "add" | "drop" | "trade", teamExternalId: string | null, counterpartyExternalId: string | null, faabSpent: number | null, occurredAt: string, details: { transactionId: string | number, espnType: string | undefined, relatedTransactionId: string | number | null, tradeGroupId: string | null, trade_id: string | null, items: EspnTxItem[] } }} TransactionRow
+ * @typedef {{ transactionId: string | number, espnType: string | undefined, relatedTransactionId?: string | number | null, tradeGroupId?: string | null, trade_id?: string | null, items?: Array<EspnTxItem | TradeMoveItem>, source?: string, acceptIds?: string[], received?: number[], sent?: number[] }} TransactionDetails
+ * @typedef {{ externalId: string, week: number | null, type: "waiver" | "add" | "drop" | "trade", teamExternalId: string | null, counterpartyExternalId: string | null, faabSpent: number | null, occurredAt: string, details: TransactionDetails }} TransactionRow
  */
 
 /**
@@ -306,8 +309,10 @@ export function transactionKey(t) {
 
 // Trade lifecycle records share one logical trade: TRADE_PROPOSAL ->
 // TRADE_ACCEPT -> TRADE_UPHOLD, linked back to the proposal by
-// relatedTransactionId. Higher rank = later in the lifecycle, so the
-// most complete record wins when several are EXECUTED.
+// relatedTransactionId. This map is only a membership test now — rows are
+// never built from lifecycle records (TRADE_UPHOLD is a league vote whose
+// teamId is a voter, and the proposal naming the real parties is usually
+// absent). buildTradeRows derives trade rows from roster diffs instead.
 const TRADE_RANK = {
   TRADE_PROPOSAL: 1,
   TRADE_ACCEPT: 2,
@@ -347,72 +352,27 @@ export function classifyTransaction(t) {
 }
 
 /**
- * Walk a trade record's relatedTransactionId chain to the lifecycle
- * root (the original proposal). Parents absent from the fetched set
- * still yield their id as the root, so partial fetches group the same
- * way. Cycle-safe.
- *
- * @param {EspnTransaction} t
- * @param {Map<string, EspnTransaction>} byId
- * @returns {string}
- */
-function tradeRootId(t, byId) {
-  let cur = t;
-  const seen = new Set([transactionKey(cur)]);
-  while (cur.relatedTransactionId != null) {
-    const parentKey = String(cur.relatedTransactionId);
-    if (seen.has(parentKey)) break;
-    seen.add(parentKey);
-    const parent = byId.get(parentKey);
-    if (!parent) return parentKey;
-    cur = parent;
-  }
-  return transactionKey(cur);
-}
-
-/**
- * The "other" team in a trade: the non-zero team id on the items that
- * isn't the record's own teamId. (The old code took the first item's
- * fromTeamId, which is usually the acting team itself.)
- *
- * @param {EspnTransaction} t
- * @returns {string | null}
- */
-function tradeCounterpartyExternalId(t) {
-  const own = t.teamId != null ? String(t.teamId) : null;
-  const others = new Set();
-  for (const item of t.items ?? []) {
-    for (const raw of [item.fromTeamId, item.toTeamId]) {
-      if (raw == null || raw === 0) continue;
-      const id = String(raw);
-      if (id !== own) others.add(id);
-    }
-  }
-  return [...others].sort()[0] ?? null;
-}
-
-/**
  * @param {EspnTransaction} t
  * @param {TransactionRow["type"]} type
- * @param {string | null} tradeGroupId
  * @returns {TransactionRow}
  */
-function toTransactionRow(t, type, tradeGroupId) {
+function toTransactionRow(t, type) {
   return {
     externalId: transactionKey(t),
     week: t.scoringPeriodId ?? null,
     type,
     teamExternalId: t.teamId != null ? String(t.teamId) : null,
-    counterpartyExternalId: type === "trade" ? tradeCounterpartyExternalId(t) : null,
+    counterpartyExternalId: null,
     faabSpent: t.bidAmount != null && t.bidAmount > 0 ? t.bidAmount : null,
     occurredAt: new Date(t.processDate ?? t.proposedDate ?? Date.now()).toISOString(),
     details: {
       transactionId: t.id,
       espnType: t.type,
       relatedTransactionId: t.relatedTransactionId ?? null,
-      tradeGroupId,
-      // draft/trade grading joins on details->>'trade_id' (20260101000006_grading.sql).
-      trade_id: tradeGroupId,
+      tradeGroupId: null,
+      // draft/trade grading joins on details->>'trade_id' (20260101000006_grading.sql);
+      // only trade rows carry one, and buildTradeRows emits those.
+      trade_id: null,
       items: t.items ?? [],
     },
   };
@@ -423,9 +383,8 @@ function toTransactionRow(t, type, tradeGroupId) {
  * payloads (one per fetched scoringPeriodId). Records are deduped by
  * ESPN id across payloads — a reply can carry other periods' records —
  * and each row's `week` is the record's own scoringPeriodId, not the
- * fetched one. Trade lifecycle records collapse to one row per executed
- * trade, keyed by the chain root; the furthest-along EXECUTED record
- * (UPHOLD > ACCEPT > PROPOSAL) supplies the row.
+ * fetched one. Trade lifecycle records are skipped entirely: trade rows
+ * come from buildTradeRows, which derives them from roster diffs (P2b).
  *
  * @param {...({ transactions?: EspnTransaction[] } | EspnTransaction[])} payloads
  * @returns {TransactionRow[]}
@@ -440,49 +399,206 @@ export function buildTransactionRows(...payloads) {
     }
   }
 
-  const tradeGroups = new Map();
   const rows = [];
   for (const t of byId.values()) {
-    if (TRADE_RANK[t.type] !== undefined) {
-      const rootId = tradeRootId(t, byId);
-      const group = tradeGroups.get(rootId);
-      if (group) group.push(t);
-      else tradeGroups.set(rootId, [t]);
-      continue;
-    }
+    if (TRADE_RANK[t.type] !== undefined) continue;
     const type = classifyTransaction(t);
-    if (type) rows.push(toTransactionRow(t, type, null));
-  }
-
-  for (const [rootId, group] of tradeGroups) {
-    let best = null;
-    for (const t of group) {
-      if (classifyTransaction(t) !== "trade") continue;
-      if (!best || TRADE_RANK[t.type] > TRADE_RANK[best.type]) best = t;
-    }
-    if (!best) continue;
-    // ACCEPT/UPHOLD records can arrive with no items; the proposal holds
-    // the traded players, and with them the counterparty team.
-    const itemSource = (best.items ?? []).length > 0
-      ? best
-      : group.find((t) => (t.items ?? []).length > 0);
-    const row = toTransactionRow(best, "trade", rootId);
-    if (itemSource && itemSource !== best) {
-      row.counterpartyExternalId = tradeCounterpartyExternalId({ ...itemSource, teamId: best.teamId ?? itemSource.teamId });
-      row.details.items = itemSource.items ?? [];
-    }
-    if (row.counterpartyExternalId === null) {
-      // No proposal in the fetched set: the TRADE_ACCEPT record's teamId is
-      // the accepting team, i.e. the other side of the trade.
-      const own = best.teamId != null ? String(best.teamId) : null;
-      const other = group
-        .map((t) => (t.teamId != null && t.teamId !== 0 ? String(t.teamId) : null))
-        .find((id) => id !== null && id !== own);
-      row.counterpartyExternalId = other ?? null;
-    }
-    rows.push(row);
+    if (type) rows.push(toTransactionRow(t, type));
   }
   return rows;
+}
+
+/**
+ * Build trade rows from week-over-week roster changes, matched against
+ * TRADE_ACCEPT evidence (P2b).
+ *
+ * ESPN's lifecycle records can't be trusted for parties: TRADE_UPHOLD is a
+ * league member's veto/uphold vote (its teamId is the voter), and the
+ * TRADE_PROPOSAL that names the traded players is usually absent once a
+ * trade executes. Ground truth is the rosters: a player on team A in one
+ * weekly snapshot and team B in the next — with no executed WAIVER or
+ * FREEAGENT ADD explaining the pickup — moved by trade. Each such move is
+ * matched to the lifecycle group (keyed by the proposal id the ACCEPT
+ * records point back to) whose accepts name a move team in the right week;
+ * the match only supplies the trade id and timestamps. Two rows are
+ * emitted per matched trade, one per side, sharing details.trade_id —
+ * the shape trade grading expects.
+ *
+ * @param {Array<{ week: number | null, payload: { teams?: Array<{ id: number, roster?: { entries?: Array<{ playerId: number }> } }> } }>} snapshots
+ *        ordered oldest -> newest; week null = "latest" (no scoringPeriodId), always last
+ * @param {...({ transactions?: EspnTransaction[] } | EspnTransaction[])} txPayloads   same input as buildTransactionRows
+ * @returns {{ rows: TransactionRow[], unmatchedMoves: TradeMove[], unusedAccepts: string[] }}
+ */
+export function buildTradeRows(snapshots, ...txPayloads) {
+  const byId = new Map();
+  for (const payload of txPayloads) {
+    const list = Array.isArray(payload) ? payload : (payload?.transactions ?? []);
+    for (const t of list) {
+      const key = transactionKey(t);
+      if (!byId.has(key)) byId.set(key, t);
+    }
+  }
+
+  // A pickup explained by an executed waiver/freeagent ADD is not a trade —
+  // but only an ADD inside the move's own week window explains it. A
+  // week-agnostic set let a later re-add of the same player to the same team
+  // hide a real trade (2025 trade 843e2f35 lost player 4241416 to a week-8
+  // ADD; P2b review).
+  /** @type {Map<string, number[]>} `${playerId}>${toTeamId}` -> ADD scoringPeriodIds */
+  const explained = new Map();
+  for (const t of byId.values()) {
+    if (t.status !== "EXECUTED" || t.isPending) continue;
+    if (t.type !== "WAIVER" && t.type !== "FREEAGENT") continue;
+    if (t.scoringPeriodId == null) continue;
+    for (const item of t.items ?? []) {
+      if ((item.type ?? "").toUpperCase() === "ADD" && item.playerId != null && item.toTeamId != null) {
+        const key = `${item.playerId}>${item.toTeamId}`;
+        const weeks = explained.get(key) ?? [];
+        weeks.push(t.scoringPeriodId);
+        explained.set(key, weeks);
+      }
+    }
+  }
+
+  /**
+   * @param {number} playerId
+   * @param {number} toTeamId
+   * @param {number | null} fromWeek
+   * @param {number} toWeek
+   */
+  const isExplained = (playerId, toTeamId, fromWeek, toWeek) =>
+    (explained.get(`${playerId}>${toTeamId}`) ?? []).some(
+      (w) => (fromWeek == null || w >= fromWeek) && w <= toWeek,
+    );
+
+  /** @param {{ payload?: { teams?: Array<{ id: number, roster?: { entries?: Array<{ playerId: number }> } }> } }} snap */
+  const rosterOf = (snap) => {
+    /** @type {Map<number, number>} */
+    const map = new Map();
+    for (const team of snap.payload?.teams ?? []) {
+      for (const entry of team.roster?.entries ?? []) {
+        if (entry.playerId != null) map.set(entry.playerId, team.id);
+      }
+    }
+    return map;
+  };
+
+  /** @type {TradeMove[]} */
+  const moves = [];
+  for (let i = 0; i + 1 < snapshots.length; i++) {
+    const a = snapshots[i];
+    const b = snapshots[i + 1];
+    const ra = rosterOf(a);
+    const rb = rosterOf(b);
+    const fromWeek = a.week;
+    const toWeek = b.week ?? (a.week ?? 0) + 1;
+    /** @type {Map<string, TradeMoveItem[]>} */
+    const groups = new Map();
+    for (const [playerId, fromTeamId] of ra) {
+      const toTeamId = rb.get(playerId);
+      if (toTeamId === undefined || toTeamId === fromTeamId) continue;
+      if (!fromTeamId || !toTeamId) continue;
+      if (isExplained(playerId, toTeamId, fromWeek, toWeek)) continue;
+      const lo = Math.min(fromTeamId, toTeamId);
+      const hi = Math.max(fromTeamId, toTeamId);
+      const key = `${lo}|${hi}`;
+      const items = groups.get(key) ?? [];
+      items.push({ playerId, fromTeamId, toTeamId });
+      groups.set(key, items);
+    }
+    for (const [key, items] of [...groups].sort(([ka], [kb]) => ka.localeCompare(kb, undefined, { numeric: true }))) {
+      const [lo, hi] = key.split("|").map(Number);
+      moves.push({ fromWeek, toWeek, teams: [lo, hi], items });
+    }
+  }
+
+  // Trade candidates: the TRADE_* records grouped by trade id. A group
+  // only counts when it holds at least one TRADE_ACCEPT (any status) —
+  // a lone PROPOSAL/UPHOLD cluster is a vote or a dead offer.
+  /**
+   * @type {Map<string, { acceptIds: string[], acceptTeamIds: Set<number>, acceptWeeks: Set<number>, latestProposedDate: number | null, itemTeams: Set<number> }>}
+   */
+  const candidates = new Map();
+  for (const t of byId.values()) {
+    if (TRADE_RANK[t.type] === undefined) continue;
+    const tradeId = String(t.relatedTransactionId ?? t.id);
+    let c = candidates.get(tradeId);
+    if (!c) {
+      c = { acceptIds: [], acceptTeamIds: new Set(), acceptWeeks: new Set(), latestProposedDate: null, itemTeams: new Set() };
+      candidates.set(tradeId, c);
+    }
+    for (const item of t.items ?? []) {
+      for (const teamId of [item.fromTeamId, item.toTeamId]) {
+        if (teamId != null && teamId !== 0) c.itemTeams.add(teamId);
+      }
+    }
+    if (t.type === "TRADE_ACCEPT") {
+      c.acceptIds.push(transactionKey(t));
+      if (t.teamId != null && Number(t.teamId) !== 0) c.acceptTeamIds.add(Number(t.teamId));
+      if (t.scoringPeriodId != null) c.acceptWeeks.add(t.scoringPeriodId);
+      if (t.proposedDate != null) {
+        c.latestProposedDate = Math.max(c.latestProposedDate ?? 0, t.proposedDate);
+      }
+    }
+  }
+
+  const used = new Set();
+  /** @type {TransactionRow[]} */
+  const rows = [];
+  /** @type {TradeMove[]} */
+  const unmatchedMoves = [];
+  for (const move of moves) {
+    /** @type {{ tradeId: string, c: { acceptIds: string[], acceptTeamIds: Set<number>, acceptWeeks: Set<number>, latestProposedDate: number | null, itemTeams: Set<number> } } | null} */
+    let best = null;
+    let bestDate = -Infinity;
+    for (const [tradeId, c] of candidates) {
+      if (used.has(tradeId) || c.acceptIds.length === 0) continue;
+      if (![...c.acceptTeamIds].some((id) => move.teams.includes(id))) continue;
+      if (![...c.acceptWeeks].some((w) => w === move.fromWeek || w === move.toWeek)) continue;
+      if (c.itemTeams.size > 0 && ![...c.itemTeams].every((id) => move.teams.includes(id))) continue;
+      const d = c.latestProposedDate ?? -Infinity;
+      if (best === null || d > bestDate) {
+        best = { tradeId, c };
+        bestDate = d;
+      }
+    }
+    if (best === null) {
+      unmatchedMoves.push(move);
+      continue;
+    }
+    used.add(best.tradeId);
+    const { tradeId, c } = best;
+    const week = c.acceptWeeks.size > 0 ? Math.max(...c.acceptWeeks) : null;
+    const occurredAt = new Date(c.latestProposedDate ?? Date.now()).toISOString();
+    for (const side of move.teams) {
+      const other = move.teams[0] === side ? move.teams[1] : move.teams[0];
+      rows.push({
+        externalId: `${tradeId}:${side}`,
+        week,
+        type: "trade",
+        teamExternalId: String(side),
+        counterpartyExternalId: String(other),
+        faabSpent: null,
+        occurredAt,
+        details: {
+          transactionId: tradeId,
+          espnType: "TRADE",
+          trade_id: tradeId,
+          tradeGroupId: tradeId,
+          source: "roster-diff",
+          acceptIds: c.acceptIds,
+          received: move.items.filter((i) => i.toTeamId === side).map((i) => i.playerId),
+          sent: move.items.filter((i) => i.fromTeamId === side).map((i) => i.playerId),
+          items: move.items,
+        },
+      });
+    }
+  }
+
+  const unusedAccepts = [...candidates.entries()]
+    .filter(([id, c]) => c.acceptIds.length > 0 && !used.has(id))
+    .map(([id]) => id);
+  return { rows, unmatchedMoves, unusedAccepts };
 }
 
 /**
