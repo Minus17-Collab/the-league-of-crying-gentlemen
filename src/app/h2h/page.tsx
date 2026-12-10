@@ -20,7 +20,7 @@ export default async function HeadToHeadPage() {
   if (rows.length === 0) {
     return (
       <div className="flex flex-col gap-6">
-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Head-to-Head</h1>
+        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Head-to-Head</h1>
         <p className="text-sm text-ivory/75">No regular season matchups recorded yet.</p>
       </div>
     );
@@ -29,7 +29,7 @@ export default async function HeadToHeadPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Head-to-Head</h1>
+        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Head-to-Head</h1>
       </div>
 
       <HeadToHeadMatrix rows={rows} disclaimer={DISCLAIMER} />

@@ -61,7 +61,7 @@ export default async function RecordsPage() {
   return (
     <div className="flex flex-col gap-10">
       <div>
-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">League Records</h1>
+        <h1 className="font-heading text-3xl tracking-wide text-gold-300">League Records</h1>
         <p className="mt-2 max-w-2xl text-sm text-ivory">
           Season-total, streak, and luck records cover the completed {years.slice().reverse().join(" and ")}{" "}
           seasons only — a season in progress doesn&apos;t get a &quot;season total&quot; yet. The

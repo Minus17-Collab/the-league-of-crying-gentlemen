@@ -103,16 +103,30 @@ body {
   font-family: var(--font-body), Georgia, serif;
 }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-subheading), Georgia, serif;
+/* In @layer base so utilities like `font-heading` on an <h1> can override
+ * it. Unlayered, this rule beat every Tailwind utility and page titles
+ * never got the Cinzel heading font they ask for. */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-subheading), Georgia, serif;
+  }
 }
 
-/* Focus visibility for keyboard navigation */
-:focus-visible {
-  outline: 2px solid var(--color-amber);
-  outline-offset: 2px;
+/* Focus visibility for keyboard navigation. In @layer base so a
+ * component's own focus-visible utilities can replace it. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+
+  /* Keep anchor targets (e.g. the skip link's #main) clear of the
+   * sticky header. */
+  html {
+    scroll-padding-top: 5rem;
+  }
 }
 
 /* Respect user motion preferences */

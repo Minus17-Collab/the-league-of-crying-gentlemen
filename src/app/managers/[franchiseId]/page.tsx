@@ -10,6 +10,7 @@ import {
   getLeagueAveragePointsForBySeason,
   type ManagerDraftPick,
 } from "@/lib/data/league";
+import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export async function generateStaticParams() {
   const managers = await getManagers();
@@ -89,15 +90,6 @@ export default async function ManagerDetailPage({
       ? [...leagueAverages.values()].reduce((a, b) => a + b, 0) / leagueAverages.size
       : null;
 
-  const photoSlug = manager.name.split(" ")[0].toLowerCase();
-  const photoInitials = manager.name
-    .split(" ")
-    .map((n) => n[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
   return (
     <div className="flex flex-col gap-8">
       <div className="flex items-center justify-between">
@@ -110,11 +102,11 @@ export default async function ManagerDetailPage({
       <div className="flex flex-col gap-2 rounded-lg border-2 border-gold-500 bg-charcoal-700 p-6">
         <div className="flex items-center gap-3">
           <ManagerPhoto
-            src={`/manager-photos/${photoSlug}.jpg`}
+            src={managerPhotoSrc(manager.name)}
             alt={manager.name}
-            initials={photoInitials}
+            initials={managerInitials(manager.name)}
           />
-          <h1 className="font-heading text-2xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
+          <h1 className="font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
           {manager.status === "active" ? (
             <span className="rounded-full bg-gold-100 px-2.5 py-0.5 text-xs font-medium text-gold-800">
               Active

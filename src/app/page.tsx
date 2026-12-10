@@ -9,18 +9,7 @@ import {
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { ChampionshipBanners } from "@/components/ChampionshipBanners";
 import { TrophyBadge } from "@/components/TrophyBadge";
-
-function photoSlug(name: string): string {
-  return name.trim().split(/\s+/)[0].toLowerCase();
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  return parts
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? "")
-    .join("");
-}
+import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export default async function Home() {
   // "Top finishers" is final-standings framing (#1/#2/#3), which is
@@ -75,9 +64,9 @@ export default async function Home() {
             className="group flex flex-col items-center gap-4"
           >
             <ManagerPhoto
-              src={`/manager-photos/${photoSlug(reigningChampionManager.name)}.jpg`}
+              src={managerPhotoSrc(reigningChampionManager.name)}
               alt={reigningChampionManager.name}
-              initials={initials(reigningChampionManager.name)}
+              initials={managerInitials(reigningChampionManager.name)}
             />
             <div className="flex flex-col items-center gap-1">
               <span className="font-heading text-2xl tracking-wide capitalize text-gold-200">
@@ -118,9 +107,9 @@ export default async function Home() {
               className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
             >
               <ManagerPhoto
-                src={`/manager-photos/${photoSlug(manager.name)}.jpg`}
+                src={managerPhotoSrc(manager.name)}
                 alt={manager.name}
-                initials={initials(manager.name)}
+                initials={managerInitials(manager.name)}
               />
               <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-center text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
                 {manager.name}

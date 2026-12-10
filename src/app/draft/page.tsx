@@ -14,7 +14,7 @@ export default async function DraftPage() {
   if (years.length === 0) {
     return (
       <div className="flex flex-col gap-6">
-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Draft History</h1>
+        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Draft History</h1>
         <p className="text-sm text-ivory/75">No draft data has been recorded yet.</p>
       </div>
     );
@@ -23,7 +23,7 @@ export default async function DraftPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Draft History</h1>
+        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Draft History</h1>
         <p className="mt-2 max-w-2xl text-sm text-ivory">
           Value over expected (VOE) regrade and market-ADP draft-night grades. Picks with no
           player name were either keeper picks or have not yet been resolved to a player record.

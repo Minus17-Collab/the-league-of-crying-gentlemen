@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { TrophyBadge } from "@/components/TrophyBadge";
 import { getManagers, getChampions } from "@/lib/data/league";
+import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export const metadata: Metadata = {
   title: "Managers",
@@ -16,21 +17,13 @@ function ManagerBanner({
   manager: Awaited<ReturnType<typeof getManagers>>[number];
   championshipCount: number;
 }) {
-  const photoSlug = manager.name.split(" ")[0].toLowerCase();
-  const initials = manager.name
-    .split(" ")
-    .map((n) => n[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
 
   return (
     <Link
       href={`/managers/${manager.franchiseId}`}
       className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 text-center transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
     >
-      <ManagerPhoto src={`/manager-photos/${photoSlug}.jpg`} alt={manager.name} initials={initials} />
+      <ManagerPhoto src={managerPhotoSrc(manager.name)} alt={manager.name} initials={managerInitials(manager.name)} />
       <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
         {manager.name}
         <TrophyBadge count={championshipCount} />
@@ -79,7 +72,7 @@ export default async function ManagersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="font-heading text-2xl tracking-wide text-gold-400">Managers</h1>
+      <h1 className="font-heading text-3xl tracking-wide text-gold-300">Managers</h1>
       <p className="max-w-2xl text-sm text-ivory">
         Timeline inferred from ESPN membership per season. A manager who inherits another owner&apos;s
         ESPN team slot is tracked as a separate franchise, not a continuation.
