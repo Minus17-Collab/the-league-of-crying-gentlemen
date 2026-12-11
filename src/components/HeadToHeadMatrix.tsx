@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { HeadToHeadRow } from "@/lib/data/league";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
+import { ScrollTable } from "@/components/ScrollTable";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 import {
   flip,
@@ -210,7 +211,7 @@ export function HeadToHeadMatrix({ rows }: Props) {
             <h2 id="faceoff-heading" className="font-heading text-2xl tracking-wide text-gold-300">
               Face-off
             </h2>
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex w-full flex-col items-center gap-2 text-sm sm:w-auto sm:flex-row">
               <label className="sr-only" htmlFor="h2h-a">
                 First manager
               </label>
@@ -326,7 +327,12 @@ export function HeadToHeadMatrix({ rows }: Props) {
           </div>
         </div>
 
-        <div className="relative max-w-full overflow-x-auto rounded-xl border border-gold-500/30 bg-charcoal-700">
+        <ScrollTable
+          fade
+          fadeFromClassName="from-charcoal-700"
+          fadeClassName="inset-y-px right-px rounded-r-xl"
+          className="max-w-full rounded-xl border border-gold-500/30 bg-charcoal-700"
+        >
           <table className="h2h-matrix w-full border-collapse text-sm text-ivory">
             <caption className="sr-only">Head-to-head regular season records between franchises</caption>
             <thead>
@@ -400,7 +406,7 @@ export function HeadToHeadMatrix({ rows }: Props) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </section>
     </div>
   );

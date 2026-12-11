@@ -100,6 +100,59 @@ test.describe("mobile (375px)", () => {
     }));
     expect(scrollWidth).toBeLessThanOrEqual(innerWidth);
   });
+
+  test("standings scroll box shows a right-edge fade until scrolled to the end", async ({ page }) => {
+    await page.goto("/history/2025");
+    const box = page.getByTestId("scroll-table");
+    const fade = page.getByTestId("scroll-fade-right");
+
+    await expect(fade).toBeVisible();
+
+    await box.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await expect(fade).toBeHidden();
+  });
+
+  test("standings team column stays pinned while scrolled right", async ({ page }) => {
+    await page.goto("/history/2025");
+    const box = page.getByTestId("scroll-table");
+    const { cellLeft, boxLeft } = await box.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth - el.clientWidth;
+      const cell = el.querySelector("tbody > tr:first-child > :nth-child(2)");
+      return {
+        cellLeft: cell ? cell.getBoundingClientRect().left : Number.NaN,
+        boxLeft: el.getBoundingClientRect().left,
+      };
+    });
+    expect(cellLeft).toBeGreaterThanOrEqual(boxLeft - 1);
+  });
+
+  test("draft pick tables show a scroll fade on the right edge", async ({ page }) => {
+    await page.goto("/draft");
+    await expect(page.getByTestId("scroll-table").first()).toBeVisible();
+    await expect(page.getByTestId("scroll-fade-right").first()).toBeVisible();
+  });
+
+  test("face-off selects are wide enough for their option text", async ({ page }) => {
+    await page.goto("/h2h");
+    await page.evaluate(() => document.fonts.ready);
+    for (const id of ["h2h-a", "h2h-b"]) {
+      const fits = await page.locator(`#${id}`).evaluate((el) => {
+        if (!(el instanceof HTMLSelectElement)) return false;
+        if (el.options.length === 0) return false;
+        const style = getComputedStyle(el);
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return false;
+        ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const widest = Math.max(...Array.from(el.options).map((o) => ctx.measureText(o.text).width));
+        return widest + 32 <= el.clientWidth;
+      });
+      expect(fits).toBe(true);
+    }
+  });
 });
 
 test.describe("desktop (1280px)", () => {
@@ -114,5 +167,10 @@ test.describe("desktop (1280px)", () => {
     for (const label of NAV_LABELS) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
+  });
+
+  test("standings table shows no scroll fade when it fits", async ({ page }) => {
+    await page.goto("/history/2025");
+    await expect(page.getByTestId("scroll-fade-right")).toBeHidden();
   });
 });

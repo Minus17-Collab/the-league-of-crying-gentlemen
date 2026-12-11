@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { ScrollTable } from "@/components/ScrollTable";
 import type { DraftBoardPick } from "@/lib/data/league";
 
 interface Props {
@@ -191,7 +192,7 @@ export function DraftBoardTabs({ picks, years }: Props) {
 
 function PickTable({ picks }: { picks: DraftBoardPick[] }) {
   return (
-    <div className="-mx-4 max-w-[calc(100%+2rem)] overflow-x-auto px-4">
+    <ScrollTable fade fadeFromClassName="from-charcoal-700" wrapperClassName="-mx-4" className="max-w-full px-4">
       <table className="w-full min-w-[36rem] border-collapse text-sm text-ivory">
       <caption className="sr-only">Draft picks</caption>
       <thead>
@@ -199,7 +200,7 @@ function PickTable({ picks }: { picks: DraftBoardPick[] }) {
           <th scope="col" className="py-2 pr-4 font-medium">
             Pick
           </th>
-          <th scope="col" className="py-2 pr-4 font-medium">
+          <th scope="col" className="sticky -left-4 z-10 bg-charcoal-700 py-2 pr-4 font-medium md:static md:bg-transparent">
             Manager
           </th>
           <th scope="col" className="py-2 pr-4 font-medium">
@@ -223,7 +224,7 @@ function PickTable({ picks }: { picks: DraftBoardPick[] }) {
         {picks.map((p) => (
           <tr key={p.overallPick} className="border-b border-charcoal-600 last:border-0">
             <td className="py-2 pr-4 tabular-nums">{p.overallPick}</td>
-            <td className="py-2 pr-4">
+            <td className="sticky -left-4 z-10 bg-charcoal-700 py-2 pr-4 md:static md:bg-transparent">
               <Link href={`/managers/${p.franchiseId}`} className="underline underline-offset-2 hover:text-amber">
                 {p.managerName}
               </Link>
@@ -248,7 +249,7 @@ function PickTable({ picks }: { picks: DraftBoardPick[] }) {
         ))}
       </tbody>
     </table>
-    </div>
+    </ScrollTable>
   );
 }
 
