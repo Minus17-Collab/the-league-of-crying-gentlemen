@@ -3,16 +3,33 @@ import { test, expect } from "@playwright/test";
 const NAV_LABELS = ["History", "H2H", "Managers", "Draft", "Hall of Fame"];
 
 const MANAGER_DETAIL = "/managers/9c8b9b54-5487-4186-857d-ab2a36e494ad";
+const MANAGER_DETAIL_2 = "/managers/04c7f65e-d0e0-483a-a938-dab3a4adb11d";
+const MANAGER_DETAIL_3 = "/managers/de927642-a188-46b0-b34d-f1836c7472bf";
+const MANAGER_DETAIL_4 = "/managers/9f44fd43-b6d9-4d76-8eb6-477a9b0bd50e";
 
-const ROUTES = ["/", "/history/2025", "/h2h", "/managers", MANAGER_DETAIL, "/draft", "/hall-of-fame"];
+const ROUTES = [
+  "/",
+  "/history/2025",
+  "/h2h",
+  "/managers",
+  MANAGER_DETAIL,
+  MANAGER_DETAIL_2,
+  MANAGER_DETAIL_3,
+  MANAGER_DETAIL_4,
+  "/draft",
+  "/hall-of-fame",
+];
 
 test.describe("mobile (375px)", () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
   for (const route of ROUTES) {
     test(`no horizontal overflow on ${route}`, async ({ page }) => {
-      test.fixme(route === MANAGER_DETAIL, "fixed in M2");
-      await page.goto(route);
+      const res = await page.goto(route);
+      expect(res?.status()).toBe(200);
+      if (route.startsWith("/managers/")) {
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      }
       const { scrollWidth, innerWidth } = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,

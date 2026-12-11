@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { Disclosure } from "@/components/Disclosure";
 import { SeasonTrendSparkline } from "@/components/SeasonTrendSparkline";
+import { ScrollTable } from "@/components/ScrollTable";
 import {
   getManagerDetail,
   getManagers,
@@ -39,35 +40,37 @@ function fmt(n: number | null, digits = 1): string {
 
 function DraftPickTable({ picks, caption }: { picks: ManagerDraftPick[]; caption: string }) {
   return (
-    <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
-      <caption className="sr-only">{caption}</caption>
-      <thead>
-        <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
-          <th scope="col" className="px-4 py-3 font-medium">Player</th>
-          <th scope="col" className="px-4 py-3 font-medium">Year</th>
-          <th scope="col" className="px-4 py-3 font-medium">Pick</th>
-          <th scope="col" className="px-4 py-3 font-medium">Season Points</th>
-          <th scope="col" className="px-4 py-3 font-medium">VOE</th>
-          <th scope="col" className="px-4 py-3 font-medium">Regrade</th>
-          <th scope="col" className="px-4 py-3 font-medium">Draft Night Grade</th>
-        </tr>
-      </thead>
-      <tbody>
-        {picks.map((p, i) => (
-          <tr key={`${p.playerId}-${p.year}-${i}`} className="border-b border-charcoal-600 last:border-0">
-            <th scope="row" className="px-4 py-3 text-left font-medium">{p.playerName ?? "Unknown"}</th>
-            <td className="px-4 py-3 text-ivory/75">{p.year}</td>
-            <td className="px-4 py-3 text-ivory/75">
-              Rd {p.round} (#{p.overallPick})
-            </td>
-            <td className="px-4 py-3">{fmt(p.seasonPoints, 1)}</td>
-            <td className="px-4 py-3">{p.voe != null ? (p.voe > 0 ? "+" : "") + fmt(p.voe, 1) : "—"}</td>
-            <td className="px-4 py-3 font-medium text-gold-400">{p.regradeGrade ?? "—"}</td>
-            <td className="px-4 py-3 text-ivory/75">{p.draftNightGrade ?? "—"}</td>
+    <ScrollTable label={caption}>
+      <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Player</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Year</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Pick</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Season Points</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">VOE</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Regrade</th>
+            <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Draft Night Grade</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {picks.map((p, i) => (
+            <tr key={`${p.playerId}-${p.year}-${i}`} className="border-b border-charcoal-600 last:border-0">
+              <th scope="row" className="px-2 py-2 sm:px-4 sm:py-3 text-left font-medium">{p.playerName ?? "Unknown"}</th>
+              <td className="px-2 py-2 sm:px-4 sm:py-3 text-ivory/75">{p.year}</td>
+              <td className="px-2 py-2 sm:px-4 sm:py-3 whitespace-nowrap text-ivory/75">
+                Rd {p.round} (#{p.overallPick})
+              </td>
+              <td className="px-2 py-2 sm:px-4 sm:py-3">{fmt(p.seasonPoints, 1)}</td>
+              <td className="px-2 py-2 sm:px-4 sm:py-3">{p.voe != null ? (p.voe > 0 ? "+" : "") + fmt(p.voe, 1) : "—"}</td>
+              <td className="px-2 py-2 sm:px-4 sm:py-3 font-medium text-gold-400">{p.regradeGrade ?? "—"}</td>
+              <td className="px-2 py-2 sm:px-4 sm:py-3 text-ivory/75">{p.draftNightGrade ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ScrollTable>
   );
 }
 
@@ -102,13 +105,13 @@ export default async function ManagerDetailPage({
 
       {/* Banner */}
       <div className="flex flex-col gap-2 rounded-lg border-2 border-gold-500 bg-charcoal-700 p-6">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <ManagerPhoto
             src={managerPhotoSrc(manager.name)}
             alt={manager.name}
             initials={managerInitials(manager.name)}
           />
-          <h1 className="font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
+          <h1 className="min-w-0 font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
           {manager.status === "active" ? (
             <span className="rounded-full bg-gold-100 px-2.5 py-0.5 text-xs font-medium text-gold-800">
               Active
@@ -186,27 +189,29 @@ export default async function ManagerDetailPage({
         {manager.topScorers.length === 0 ? (
           <p className="text-sm text-ivory">No lineup data available yet.</p>
         ) : (
-          <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
-            <caption className="sr-only">Top scorers ever rostered</caption>
-            <thead>
-              <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
-                <th scope="col" className="px-4 py-3 font-medium">Player</th>
-                <th scope="col" className="px-4 py-3 font-medium">Position</th>
-                <th scope="col" className="px-4 py-3 font-medium">Seasons</th>
-                <th scope="col" className="px-4 py-3 font-medium">Total Points</th>
-              </tr>
-            </thead>
-            <tbody>
-              {manager.topScorers.map((p) => (
-                <tr key={p.playerId} className="border-b border-charcoal-600 last:border-0">
-                  <th scope="row" className="px-4 py-3 text-left font-medium">{p.name}</th>
-                  <td className="px-4 py-3 text-ivory/75">{p.position}</td>
-                  <td className="px-4 py-3 text-ivory/75">{p.seasons.join(", ")}</td>
-                  <td className="px-4 py-3">{fmt(p.totalPoints, 1)}</td>
+          <ScrollTable label="Top scorers ever rostered">
+            <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+              <caption className="sr-only">Top scorers ever rostered</caption>
+              <thead>
+                <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Player</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Position</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Seasons</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Total Points</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {manager.topScorers.map((p) => (
+                  <tr key={p.playerId} className="border-b border-charcoal-600 last:border-0">
+                    <th scope="row" className="px-2 py-2 sm:px-4 sm:py-3 text-left font-medium">{p.name}</th>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3 text-ivory/75">{p.position}</td>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3 text-ivory/75">{p.seasons.join(", ")}</td>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3">{fmt(p.totalPoints, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
         )}
       </section>
 
@@ -253,37 +258,39 @@ export default async function ManagerDetailPage({
         {manager.rivalries.length === 0 ? (
           <p className="text-sm text-ivory">No regular-season matchups recorded yet.</p>
         ) : (
-          <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
-            <caption className="sr-only">Rivalries by games played</caption>
-            <thead>
-              <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
-                <th scope="col" className="px-4 py-3 font-medium">Opponent</th>
-                <th scope="col" className="px-4 py-3 font-medium">Record</th>
-                <th scope="col" className="px-4 py-3 font-medium">Points For</th>
-                <th scope="col" className="px-4 py-3 font-medium">Points Against</th>
-              </tr>
-            </thead>
-            <tbody>
-              {manager.rivalries.map((r) => (
-                <tr key={r.opponentFranchiseId} className="border-b border-charcoal-600 last:border-0">
-                  <th scope="row" className="px-4 py-3 text-left font-medium">
-                    <Link
-                      href={`/managers/${r.opponentFranchiseId}`}
-                      className="underline underline-offset-2 hover:text-amber"
-                    >
-                      {r.opponentName}
-                    </Link>
-                  </th>
-                  <td className="px-4 py-3 text-ivory/75">
-                    {r.wins}-{r.losses}
-                    {r.ties ? `-${r.ties}` : ""}
-                  </td>
-                  <td className="px-4 py-3">{fmt(r.pointsFor, 1)}</td>
-                  <td className="px-4 py-3">{fmt(r.pointsAgainst, 1)}</td>
+          <ScrollTable label="Rivalries by games played">
+            <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+              <caption className="sr-only">Rivalries by games played</caption>
+              <thead>
+                <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Opponent</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Record</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Points For</th>
+                  <th scope="col" className="px-2 py-2 sm:px-4 sm:py-3 font-medium">Points Against</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {manager.rivalries.map((r) => (
+                  <tr key={r.opponentFranchiseId} className="border-b border-charcoal-600 last:border-0">
+                    <th scope="row" className="px-2 py-2 sm:px-4 sm:py-3 text-left font-medium">
+                      <Link
+                        href={`/managers/${r.opponentFranchiseId}`}
+                        className="underline underline-offset-2 hover:text-amber"
+                      >
+                        {r.opponentName}
+                      </Link>
+                    </th>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3 text-ivory/75">
+                      {r.wins}-{r.losses}
+                      {r.ties ? `-${r.ties}` : ""}
+                    </td>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3">{fmt(r.pointsFor, 1)}</td>
+                    <td className="px-2 py-2 sm:px-4 sm:py-3">{fmt(r.pointsAgainst, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollTable>
         )}
       </section>
     </div>
@@ -292,7 +299,7 @@ export default async function ManagerDetailPage({
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
+    <div className="min-w-0 rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
       <div className="text-xs text-ivory/75">{label}</div>
       <div className="text-xl font-semibold tracking-tight text-gold-300">{value}</div>
       {sub && <div className="text-xs text-ivory/60">{sub}</div>}
