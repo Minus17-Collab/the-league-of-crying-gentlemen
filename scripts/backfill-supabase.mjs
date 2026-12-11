@@ -10,14 +10,15 @@
 // Known limitations / assumptions:
 // - All ESPN scoringItems statIds used by this league are now mapped
 //   (see ESPN_STAT_ID_TO_KEY below and src/lib/providers/espn/mappings.ts),
-//   EXCEPT: this league's 2023 scoring config has `pointsOverrides` on
-//   rush/rec yardage + TD stats (statIds 24, 25, 26, 42, 43, 44) keyed by
-//   small integers (1-4, 15) that don't match any known ESPN position/slot
-//   vocabulary. Those overrides are NOT applied — only the base `points`
-//   value is used — and a loud warning is printed identifying which
-//   statIds are affected. This needs commissioner confirmation before
-//   2023 scores can be considered exact (see AGENTS.md "When requirements
-//   are ambiguous"). statIds 109/114/115 use a D/ST-only pointsOverride
+//   EXCEPT: this league's 2023 scoring config has multi-key
+//   `pointsOverrides` on rushing stats (statIds 24, 25, 26, 35-38). Keys
+//   1-4 are ESPN position ids QB/RB/WR/TE (confirmed 2026-12-10: all 2,043
+//   2023 player-weeks then match ESPN; key 15 is never needed). This
+//   script still applies only the base `points` value and prints a
+//   warning; the live 2023 scoring_rules carry the per-position rows from
+//   an owner-approved one-off correction, so never re-run this for 2023
+//   without re-adding them (the season-lock trigger blocks it anyway).
+//   statIds 109/114/115 use a D/ST-only pointsOverride
 //   which we DO apply unambiguously (see DST_ONLY_OVERRIDE_STAT_IDS).
 // - Roster slot counts come straight from ESPN's `mSettings` response
 //   (data/espn-raw/{year}/settings-teams.json ->
@@ -81,8 +82,8 @@ const SLOT_ELIGIBILITY = {
 
 // Matches src/lib/providers/espn/mappings.ts. Duplicated here so this one-off
 // script can run without importing TypeScript. Keep in sync — see that
-// file's header comment for provenance and the one still-unresolved gap
-// (2023 position-keyed pointsOverrides on statIds 24, 25, 26, 42, 43, 44).
+// file's header comment for provenance and the 2023 position-keyed
+// pointsOverrides on statIds 24-26 and 35-38 (resolved in the DB 2026-12-10).
 const ESPN_STAT_ID_TO_KEY = {
   3: "pass_yd",
   4: "pass_td",
@@ -177,12 +178,12 @@ const ESPN_STAT_ID_TO_KEY = {
  *    D/ST-only undercounted his ESPN-cached total by exactly 6 points
  *    (this stat's value) every time until fixed to be unrestricted.
  *
- * Only 2023's rush/rec yardage + TD stats (statIds 24, 25, 26, 35, 36, 37,
- * 38) have MULTI-key overrides ("1","2","3","4","15") that don't match any
- * known ESPN position/slot vocabulary in this codebase or public
- * references. Those are NOT resolved here — the caller is told via
- * `ambiguous: true` so it can fall back to the base `points` value and
- * warn loudly (see AGENTS.md "When requirements are ambiguous").
+ * Only 2023's rushing stats (statIds 24, 25, 26, 35, 36, 37, 38) have
+ * MULTI-key overrides ("1","2","3","4","15"). Keys 1-4 are ESPN position
+ * ids QB/RB/WR/TE (confirmed 2026-12-10; 15 is never needed). This script
+ * does not model them: the caller is told via `ambiguous: true`, falls
+ * back to the base `points` value and warns. The live 2023 scoring_rules
+ * carry the per-position rows from an owner-approved one-off correction.
  */
 function resolveStatPoints(item) {
   const overrideKeys = Object.keys(item.pointsOverrides ?? {});
@@ -612,7 +613,7 @@ async function loadScoringRules(seasonId, year, scoringConfig) {
   if (ambiguousOverrides.length > 0) {
     warn(
       year,
-      "NEEDS COMMISSIONER INPUT — multi-key pointsOverrides don't match any known position vocabulary; used base `points` value only (likely undercounts scoring) for statIds:",
+      "multi-key pointsOverrides (keys 1-4 = QB/RB/WR/TE) not applied by this script; used base `points` value only (undercounts scoring; re-add the per-position scoring_rules rows) for statIds:",
       ambiguousOverrides.join(", "),
     );
   }

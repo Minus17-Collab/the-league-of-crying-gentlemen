@@ -20,6 +20,18 @@
 // as read-only — it skips every write step and exits 0 rather than
 // mutating data that is about to be frozen.
 //
+// Next season not renewed yet (P4c): lock-season --confirm creates the
+// year+1 seasons row at lock time, but ESPN only stands up that league
+// when the commissioner renews it — typically months later. For a season
+// with no teams rows in the DB yet, when ESPN has no league for it (404
+// on both endpoints, or leagueHistory answers []) or the league is not
+// active / has no schedule, the run is a quiet no-op: it logs "ESPN has
+// no <year> league yet — nothing to sync", writes SYNC_STATUS=idle to
+// $GITHUB_ENV (sync.yml then skips the rebuild and the success Discord
+// notice), and exits 0. The same answers for a season that already has
+// teams are an outage, not an unrenewed league — they and every other
+// ESPN failure stay fatal (see classifyLeaguePresence).
+//
 // Run with:
 //   node --env-file=.env.local scripts/sync-espn.mjs
 //   node --env-file=.env.local scripts/sync-espn.mjs --dry-run   (reads only)
@@ -39,6 +51,7 @@ import {
   buildTradeRows,
   buildTransactionRows,
   championshipWeek,
+  classifyLeaguePresence,
   dryRunFetch,
   flagChampionship,
   getTeams,
@@ -274,7 +287,11 @@ function headers() {
   return h;
 }
 
-async function espn(year, views, preferHistorical = false) {
+// Fetch the league payload for `year`: the current-season endpoint first,
+// the leagueHistory endpoint on any non-OK reply. Returns the final
+// Response raw — espn() throws on !ok, while the P4c no-league check in
+// main() treats 404 as "ESPN hasn't created the season's league yet".
+async function fetchEspnLeague(year, views, preferHistorical = false) {
   const viewParams = views.map((v) => `view=${v}`).join("&");
   const current = `${BASE_URL}/seasons/${year}/segments/0/leagues/${LEAGUE_ID}?${viewParams}`;
   const historical = `${BASE_URL}/leagueHistory/${LEAGUE_ID}?seasonId=${year}&${viewParams}`;
@@ -285,10 +302,26 @@ async function espn(year, views, preferHistorical = false) {
   if (!res.ok) {
     res = await fetchWithRetry(second, { headers: headers() });
   }
+  return res;
+}
+
+async function espn(year, views, preferHistorical = false) {
+  const res = await fetchEspnLeague(year, views, preferHistorical);
   if (!res.ok) {
     throw new Error(`ESPN fetch failed: ${res.status} ${res.statusText}`);
   }
   return res.json();
+}
+
+// The P4c quiet no-op: log the plan's exact line, tell sync.yml via
+// SYNC_STATUS=idle to skip the rebuild and the success Discord notice,
+// and write no sync_runs row — matching the lock-pending early return,
+// which also logs nothing to sync_runs for a run that did nothing.
+async function idleNoLeague(year, detail) {
+  console.log(`ESPN has no ${year} league yet — nothing to sync (${detail}).`);
+  if (!NO_WRITE && process.env.GITHUB_ENV) {
+    await appendFile(process.env.GITHUB_ENV, "SYNC_STATUS=idle\n");
+  }
 }
 
 function unwrapHistory(raw) {
@@ -1034,7 +1067,39 @@ async function main() {
       return;
     }
 
-    const settings = unwrapHistory(await espn(year, ["mSettings"], false));
+    // P4c: between --confirm creating the next season's row and the
+    // commissioner renewing the league on ESPN (usually months), the
+    // league doesn't exist for that year yet — that's a quiet no-op,
+    // not a failure. mMatchup rides along so `schedule` is populated on
+    // the same fetch.
+    // "Not renewed yet" is only plausible for a brand-new season — one
+    // with zero teams rows so far. The same 404/missing/inactive answer
+    // for a season that already synced teams means the league went away
+    // mid-season: a loud failure, not an idle run.
+    const { count: seasonTeamCount, error: teamCountErr } = await supabase
+      .from("teams")
+      .select("id", { count: "exact", head: true })
+      .eq("season_id", seasonId);
+    if (teamCountErr) throw teamCountErr;
+
+    const leagueRes = await fetchEspnLeague(year, ["mSettings", "mMatchup"], false);
+    if (!leagueRes.ok && leagueRes.status !== 404) {
+      throw new Error(`ESPN fetch failed: ${leagueRes.status} ${leagueRes.statusText}`);
+    }
+    const settings = leagueRes.status === 404 ? null : unwrapHistory(await leagueRes.json());
+
+    const presence = classifyLeaguePresence(settings, seasonTeamCount ?? 0);
+    if (presence.status === "idle") {
+      await idleNoLeague(year, presence.detail);
+      return;
+    }
+    if (presence.status === "fatal") {
+      throw new Error(
+        `ESPN league for ${year}: ${presence.detail}, but the unlocked DB season already ` +
+          `has ${seasonTeamCount ?? 0} teams — treating this as an outage, not an unrenewed league.`,
+      );
+    }
+
     if (settings?.seasonId !== year) {
       throw new Error(
         `ESPN mSettings seasonId ${settings?.seasonId} does not match the unlocked DB season ${year}; stopping.`,

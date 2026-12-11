@@ -16,6 +16,12 @@ name: ESPN sync
 # which runs lock-season.ts --confirm (is_locked + draft grades +
 # records) instead of syncing.
 #
+# Next season not renewed yet (P4c): after a lock creates the year+1
+# seasons row, pickSyncSeason selects it — but ESPN has no league for it
+# until the commissioner renews. The sync then writes SYNC_STATUS=idle
+# and exits 0; the rebuild step and the success Discord notice below both
+# skip on 'idle' so a nothing-to-sync run stays quiet.
+#
 # Target: Fridays 6:00 AM, Mondays 1:00 AM, and Tuesdays 1:00 AM, all US
 # Eastern (per AGENTS.md's US Eastern / NFL scheduling convention) — one
 # pull after Thursday/Monday/Sunday-night games finish scoring and one
@@ -111,7 +117,8 @@ jobs:
       # written to $GITHUB_ENV by the sync) is due to lock. Read-only
       # unless every gate passes — then it sets seasons.lock_pending_at
       # (making the sync read-only for that season) and LOCK_PENDING for
-      # the Discord ask below.
+      # the Discord ask below. Also runs on an idle (no-ESPN-league-yet)
+      # run: the fresh season fails the gates and the check writes nothing.
       - name: Check whether the season is due to lock
         if: env.SKIP != 'true' && env.CONFIRM_LOCK == ''
         run: node scripts/lock-season.ts --year "$SYNC_SEASON" --check
@@ -121,9 +128,9 @@ jobs:
 
       # Owner-approved lock: manual dispatch with confirm_lock_year runs
       # --confirm instead of the sync + check above. --confirm re-runs the
-      # gates, sets is_locked, then runs compute-draft-grades --year and
-      # compute-records itself, so the compute-records step below is
-      # skipped on this path.
+      # gates, sets is_locked, then runs compute-draft-grades --year,
+      # compute-records and the next-season creation itself, so the
+      # compute-records step below is skipped on this path.
       - name: Confirm season lock (owner-approved)
         if: env.SKIP != 'true' && env.CONFIRM_LOCK != ''
         run: node scripts/lock-season.ts --year "$CONFIRM_LOCK" --confirm
@@ -160,8 +167,10 @@ jobs:
       # frozen at whatever it looked like on the last push to main
       # (e.g. pre-season) no matter how often this job ran. Runs on the
       # confirm path too — a fresh lock changes records output.
+      # P4c: skipped when the sync found no ESPN league yet
+      # (SYNC_STATUS=idle) — nothing changed, nothing to publish.
       - name: Trigger site rebuild
-        if: env.SKIP != 'true' && success()
+        if: env.SKIP != 'true' && success() && env.SYNC_STATUS != 'idle'
         run: gh workflow run deploy.yml --ref main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -175,9 +184,10 @@ jobs:
       # also skips on the inactive-DST-offset run (env.SKIP == 'true')
       # that did nothing — only the failure one should ever fire for that
       # case, and even then only if something upstream (e.g. the Skip
-      # step itself) errored.
+      # step itself) errored. It also skips on SYNC_STATUS=idle (P4c): a
+      # "no ESPN league yet" run is expected, not a success worth a ping.
       - name: Notify Discord on success
-        if: success() && env.SKIP != 'true'
+        if: success() && env.SKIP != 'true' && env.SYNC_STATUS != 'idle'
         run: |
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then
             echo "DISCORD_UPDATES secret not set — skipping Discord notification."

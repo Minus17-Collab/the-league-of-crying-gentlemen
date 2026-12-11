@@ -36,6 +36,39 @@ export function pickSyncSeason(seasonRows) {
 }
 
 /**
+ * Classify the fetched mSettings+mMatchup payload for the picked sync
+ * season (P4c). Between lock-season --confirm creating the year+1
+ * seasons row and the commissioner renewing the league on ESPN —
+ * usually months — ESPN simply has no league for that year, which is a
+ * quiet idle no-op, not a failure.
+ *
+ * `league` is the payload after leagueHistory unwrapping: `undefined`
+ * when the endpoint answered `[]`, and main() passes `null` when ESPN
+ * answered 404 — "ESPN has no league for that year at all". That, an
+ * inactive league, or a missing/empty schedule is idle ONLY for a
+ * brand-new season (zero teams rows in the DB): a season that already
+ * synced teams and then reports no league is an outage, not an
+ * unrenewed league — it must stay a loud failure so the failure notice
+ * fires.
+ *
+ * @param {{ status?: { isActive?: boolean }, schedule?: unknown[] } | null | undefined} league
+ * @param {number} teamCount teams rows stored for the picked DB season
+ * @returns {{ status: "idle" | "fatal", detail: string } | { status: "ok" }}
+ */
+export function classifyLeaguePresence(league, teamCount) {
+  const detail =
+    league == null || typeof league !== "object"
+      ? "ESPN has no league for this year"
+      : league.status?.isActive !== true
+      ? "league is not active"
+      : !Array.isArray(league.schedule) || league.schedule.length === 0
+        ? "no schedule yet"
+        : null;
+  if (detail == null) return { status: "ok" };
+  return teamCount === 0 ? { status: "idle", detail } : { status: "fatal", detail };
+}
+
+/**
  * Week number of the championship matchup for a season, derived from its
  * format: single-elimination playoff of ceil(log2(playoffTeams)) rounds of
  * periodLength weeks each, starting after regularWeeks.
