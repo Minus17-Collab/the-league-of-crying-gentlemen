@@ -105,7 +105,7 @@ function Side({
   label: string;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 text-center">
+    <div className="flex flex-col items-center gap-3 text-center" data-tap-exempt>
       <div className={leading ? "rounded-full shadow-[0_0_30px_rgba(198,166,100,0.45)]" : "opacity-80"}>
         <ManagerPhoto src={managerPhotoSrc(name)} alt={name} initials={managerInitials(name)} />
       </div>
@@ -170,7 +170,7 @@ export function HeadToHeadMatrix({ rows }: Props) {
 
   const ids = visibleRows.map((r) => r.franchiseId);
   const selectClass =
-    "w-full rounded-md border border-gold-500/30 bg-charcoal-800 px-3 py-2 text-sm text-ivory focus:border-gold-400";
+    "w-full rounded-md border border-gold-500/30 bg-charcoal-800 px-3 py-2 text-sm text-ivory focus:border-gold-400 max-md:min-h-10";
 
   return (
     <div className="flex flex-col gap-12">

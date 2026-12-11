@@ -98,7 +98,7 @@ export default async function ManagerDetailPage({
   return (
     <div className="flex flex-col gap-8">
       <div className="flex items-center justify-between">
-        <Link href="/managers" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber">
+        <Link href="/managers" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
           All managers
         </Link>
       </div>

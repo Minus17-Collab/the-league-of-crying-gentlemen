@@ -182,7 +182,7 @@ export default async function HallOfFame() {
               <a
                 key={j.href}
                 href={j.href}
-                className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300"
+                className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300 max-md:inline-flex max-md:min-h-10 max-md:items-center"
               >
                 {j.label}
               </a>
@@ -193,7 +193,7 @@ export default async function HallOfFame() {
             <Link
               key={year}
               href={`/records/${year}`}
-              className="rounded-full border border-gold-500/50 bg-burgundy-800/60 px-4 py-1.5 text-sm text-gold-300 transition hover:border-gold-300 hover:bg-burgundy-700"
+              className="rounded-full border border-gold-500/50 bg-burgundy-800/60 px-4 py-1.5 text-sm text-gold-300 transition hover:border-gold-300 hover:bg-burgundy-700 max-md:inline-flex max-md:min-h-10 max-md:items-center"
             >
               {year} records →
             </Link>
@@ -344,7 +344,7 @@ export default async function HallOfFame() {
               {b.rows.length === 0 ? (
                 <p className="text-sm text-ivory/50">Nobody yet.</p>
               ) : (
-                <ol className="flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-md border border-gold-500/20 bg-charcoal-800/60">
+                <ol className="flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-md border border-gold-500/20 bg-charcoal-800/60" data-tap-exempt>
                   {b.rows.map((r) => (
                     <li
                       key={r.franchiseId}

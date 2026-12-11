@@ -13,7 +13,7 @@ export function Disclosure({
 }) {
   return (
     <details className="group text-sm text-ivory/80">
-      <summary className="cursor-pointer list-none text-xs font-medium text-gold-400 underline decoration-dotted underline-offset-4 hover:text-amber [&::-webkit-details-marker]:hidden">
+      <summary className="cursor-pointer list-none text-xs font-medium text-gold-400 underline decoration-dotted underline-offset-4 hover:text-amber [&::-webkit-details-marker]:hidden max-md:flex max-md:min-h-10 max-md:items-center">
         {summary}
       </summary>
       <div className="mt-2 border-l-2 border-gold-500/30 pl-3 text-xs text-ivory/70">

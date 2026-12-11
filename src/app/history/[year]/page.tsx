@@ -60,6 +60,7 @@ function MatchupCard({ matchup }: { matchup: PlayoffMatchup }) {
   const highScore = Math.max(matchup.home?.score ?? -Infinity, matchup.away?.score ?? -Infinity);
   return (
     <div
+      data-tap-exempt
       className={`matchup-card flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-lg border text-sm ${
         matchup.isChampionship
           ? "border-2 border-gold-400 bg-gradient-to-br from-gold-500/20 to-charcoal-700 shadow-lg shadow-gold-500/10"
@@ -213,7 +214,7 @@ export default async function SeasonHistory({
               alt={champion.managerName}
               initials={managerInitials(champion.managerName)}
             />
-            <div className="min-w-0">
+            <div className="min-w-0" data-tap-exempt>
               <div className="font-heading text-xs tracking-[0.3em] text-gold-300">{year} CHAMPION</div>
               <div className="mt-1 font-heading text-3xl text-gold-200">{champion.name.trim()}</div>
               <Link
@@ -242,7 +243,7 @@ export default async function SeasonHistory({
           <a
             key={l.href}
             href={l.href}
-            className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300"
+            className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300 max-md:inline-flex max-md:min-h-10 max-md:items-center"
           >
             {l.label}
           </a>

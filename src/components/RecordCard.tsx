@@ -95,7 +95,7 @@ export function HoldersList({
     return <p className="text-sm text-ivory/60">Not yet computed.</p>;
   }
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2.5" data-tap-exempt>
       {holders.map((holder, i) => {
         const sides = matchupSides(holder);
         const context = contextLabel(holder.context, sides);
@@ -139,7 +139,7 @@ function Leaderboard({
   shame: boolean;
 }) {
   return (
-    <ol className="record-top5 flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-md border border-gold-500/20 bg-charcoal-800/60">
+    <ol className="record-top5 flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-md border border-gold-500/20 bg-charcoal-800/60" data-tap-exempt>
       {rows.map((row, i) => {
         const sides = matchupSides(row);
         const context = contextLabel(row.context, sides);
@@ -239,7 +239,7 @@ export function RecordCard({
             aria-expanded={open}
             aria-controls={panelId}
             onClick={() => setOpen((o) => !o)}
-            className={`mt-auto flex items-center gap-1 self-start text-xs text-ivory/40 transition ${
+            className={`mt-auto flex items-center gap-1 self-start text-xs text-ivory/40 transition max-md:min-h-10 ${
               shame ? "group-hover:text-burgundy-200" : "group-hover:text-gold-300"
             }`}
           >

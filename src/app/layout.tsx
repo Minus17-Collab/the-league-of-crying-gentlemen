@@ -140,7 +140,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <ul className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2">
                 {NAV_LINKS.map((link) => (
                   <li key={link.href}>
-                    <Link href={link.href} className="hover:text-amber">
+                    <Link href={link.href} className="hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
                       {link.label}
                     </Link>
                   </li>

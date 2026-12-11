@@ -85,7 +85,7 @@ export function SeasonHeader({
   return (
     <header className="season-header flex flex-col gap-4 border-b border-gold-500/20 pb-6">
       <nav aria-label="Breadcrumb" className="text-xs text-ivory/60">
-        <Link href="/history" className="hover:text-amber">
+        <Link href="/history" className="hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
           History
         </Link>
         <span aria-hidden="true" className="mx-2">
@@ -104,7 +104,7 @@ export function SeasonHeader({
           {prev !== null ? (
             <Link
               href={`/history/${prev}`}
-              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300"
+              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300 max-md:inline-flex max-md:min-h-10 max-md:items-center"
             >
               ← {prev}
             </Link>
@@ -112,7 +112,7 @@ export function SeasonHeader({
           {next !== null ? (
             <Link
               href={`/history/${next}`}
-              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300"
+              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300 max-md:inline-flex max-md:min-h-10 max-md:items-center"
             >
               {next} →
             </Link>

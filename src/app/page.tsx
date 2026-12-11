@@ -97,7 +97,7 @@ export default async function Home() {
           <h2 className="font-subheading text-lg text-gold-400">Managers</h2>
           <Link
             href="/managers"
-            className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber"
+            className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center"
           >
             All managers
           </Link>
@@ -129,12 +129,12 @@ export default async function Home() {
             <h2 className="font-subheading text-lg text-gold-400">{latestCompletedSeason} top finishers</h2>
             <Link
               href={`/history/${latestCompletedSeason}`}
-              className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber"
+              className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center"
             >
               Full standings
             </Link>
           </div>
-          <ol className="flex flex-col divide-y divide-gold-500/20 rounded-lg border border-gold-500/30 bg-charcoal-700">
+          <ol className="flex flex-col divide-y divide-gold-500/20 rounded-lg border border-gold-500/30 bg-charcoal-700" data-tap-exempt>
             {latestStandings.map((team) => (
               <li
                 key={team.teamId}
@@ -166,7 +166,7 @@ export default async function Home() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-subheading text-lg text-gold-400">Previous Champions</h2>
-        <ol className="flex flex-col divide-y divide-gold-500/20 rounded-lg border border-gold-500/30 bg-charcoal-700">
+        <ol className="flex flex-col divide-y divide-gold-500/20 rounded-lg border border-gold-500/30 bg-charcoal-700" data-tap-exempt>
           {champions.map((champion) => (
             <li
               key={champion.year}
