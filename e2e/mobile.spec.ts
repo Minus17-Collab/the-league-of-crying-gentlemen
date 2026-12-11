@@ -135,6 +135,43 @@ test.describe("mobile (375px)", () => {
     await expect(page.getByTestId("scroll-fade-right").first()).toBeVisible();
   });
 
+  const TAP_TARGET_ROUTES = [
+    "/",
+    "/history/2025",
+    "/draft",
+    "/hall-of-fame",
+    "/h2h",
+    MANAGER_DETAIL,
+    "/records/2025",
+  ];
+
+  for (const route of TAP_TARGET_ROUTES) {
+    test(`tap targets are at least 40px tall on ${route}`, async ({ page }) => {
+      const res = await page.goto(route);
+      expect(res?.status()).toBe(200);
+      const tooSmall = await page.evaluate(() =>
+        Array.from(document.querySelectorAll("a, button, select, summary"))
+          .filter((el) => {
+            const rect = el.getBoundingClientRect();
+            return (
+              rect.width > 0 &&
+              rect.height > 0 &&
+              getComputedStyle(el).visibility !== "hidden" &&
+              !el.closest("p, td, th") &&
+              !el.matches('a[href="#main"]') &&
+              !el.closest("[data-tap-exempt]")
+            );
+          })
+          .filter((el) => el.getBoundingClientRect().height < 40)
+          .map(
+            (el) =>
+              `<${el.tagName.toLowerCase()}> '${(el.textContent ?? "").trim()}' ${el.getBoundingClientRect().height}px`,
+          ),
+      );
+      expect(tooSmall).toEqual([]);
+    });
+  }
+
   test("face-off selects are wide enough for their option text", async ({ page }) => {
     await page.goto("/h2h");
     await page.evaluate(() => document.fonts.ready);

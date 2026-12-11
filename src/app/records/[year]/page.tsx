@@ -89,7 +89,7 @@ export default async function SeasonRecordsPage({
     <div className="flex flex-col gap-8">
       <div className="flex items-center justify-between">
         <h1 className="font-heading text-3xl tracking-wide text-gold-300">{year} Records</h1>
-        <Link href="/hall-of-fame" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber">
+        <Link href="/hall-of-fame" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
           Hall of Fame
         </Link>
       </div>

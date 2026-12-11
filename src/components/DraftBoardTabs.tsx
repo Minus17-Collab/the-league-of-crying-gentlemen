@@ -94,7 +94,7 @@ export function DraftBoardTabs({ picks, years }: Props) {
             role="tab"
             aria-selected={year === selectedYear}
             onClick={() => setSelectedYear(year)}
-            className={`rounded-full border px-4 py-1.5 text-sm font-medium transition-colors ${
+            className={`rounded-full border px-4 py-1.5 text-sm font-medium transition-colors max-md:inline-flex max-md:min-h-10 max-md:items-center ${
               year === selectedYear
                 ? "border-gold-500 bg-gold-100 text-gold-800"
                 : "border-gold-500/30 bg-charcoal-700 text-ivory hover:border-gold-500"
@@ -117,7 +117,7 @@ export function DraftBoardTabs({ picks, years }: Props) {
             key={v}
             onClick={() => setView(v)}
             aria-pressed={view === v}
-            className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
+            className={`rounded-md border px-3 py-1.5 text-sm transition-colors max-md:inline-flex max-md:min-h-10 max-md:items-center ${
               view === v
                 ? "border-gold-500 bg-gold-100 text-gold-800"
                 : "border-gold-500/30 bg-charcoal-700 text-ivory hover:border-gold-500"
@@ -270,7 +270,7 @@ function TeamDraftSection({
   return (
     <section className="rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-subheading text-lg text-gold-400">
+        <h2 className="font-subheading text-lg text-gold-400" data-tap-exempt>
           <Link href={`/managers/${franchiseId}`} className="hover:text-amber hover:underline">
             {managerName}
           </Link>
