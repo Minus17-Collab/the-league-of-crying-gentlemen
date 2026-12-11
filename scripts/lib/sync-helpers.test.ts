@@ -8,6 +8,7 @@ import {
   buildTradeRows,
   buildTransactionRows,
   championshipWeek,
+  classifyLeaguePresence,
   classifyTransaction,
   dryRunFetch,
   flagChampionship,
@@ -38,6 +39,61 @@ describe("pickSyncSeason", () => {
         { year: 2027, is_locked: false },
       ]),
     ).toThrow(/more than one/i);
+  });
+});
+
+describe("classifyLeaguePresence", () => {
+  const live = { status: { isActive: true }, schedule: [{ matchupPeriodId: 1 }] };
+
+  it("is ok for an active league with a schedule, whatever the team count", () => {
+    expect(classifyLeaguePresence(live, 0)).toEqual({ status: "ok" });
+    expect(classifyLeaguePresence(live, 10)).toEqual({ status: "ok" });
+  });
+
+  it("is idle for an unrenewed brand-new season (zero DB teams)", () => {
+    expect(classifyLeaguePresence({ status: { isActive: false } }, 0)).toEqual({
+      status: "idle",
+      detail: "league is not active",
+    });
+    expect(
+      classifyLeaguePresence({ status: { isActive: true }, schedule: [] }, 0),
+    ).toEqual({ status: "idle", detail: "no schedule yet" });
+    expect(classifyLeaguePresence({ status: { isActive: true } }, 0)).toEqual({
+      status: "idle",
+      detail: "no schedule yet",
+    });
+  });
+
+  it("is idle for no league at all (404 or leagueHistory []) only while the season has no teams", () => {
+    for (const league of [undefined, null]) {
+      expect(classifyLeaguePresence(league, 0)).toEqual({
+        status: "idle",
+        detail: "ESPN has no league for this year",
+      });
+      expect(classifyLeaguePresence(league, 1)).toEqual({
+        status: "fatal",
+        detail: "ESPN has no league for this year",
+      });
+    }
+  });
+
+  it("treats a payload with a schedule but no status as not active", () => {
+    const noStatus = { schedule: [{ matchupPeriodId: 1 }] };
+    expect(classifyLeaguePresence(noStatus, 0)).toEqual({ status: "idle", detail: "league is not active" });
+    expect(classifyLeaguePresence(noStatus, 1)).toEqual({ status: "fatal", detail: "league is not active" });
+  });
+
+  it("is fatal, not idle, when the season already has teams", () => {
+    expect(classifyLeaguePresence({ status: { isActive: false } }, 10)).toEqual({
+      status: "fatal",
+      detail: "league is not active",
+    });
+    expect(
+      classifyLeaguePresence({ status: { isActive: true }, schedule: [] }, 10),
+    ).toEqual({ status: "fatal", detail: "no schedule yet" });
+    expect(
+      classifyLeaguePresence({ status: { isActive: true }, schedule: undefined }, 10),
+    ).toEqual({ status: "fatal", detail: "no schedule yet" });
   });
 });
 
@@ -111,7 +167,7 @@ describe("runStatus", () => {
   it("is partial when some steps are ok", () => {
     expect(
       runStatus([
-        { step: "a", ok: true, count: 1 },
+        { step: "a", ok: true, count: 2 },
         { step: "b", ok: false, count: 0, error: "x" },
       ]),
     ).toBe("partial");
@@ -421,7 +477,7 @@ describe("buildTransactionRows", () => {
       {
         transactions: [
           tx({ id: "a1", type: "TRADE_ACCEPT", status: "EXECUTED", teamId: 1, scoringPeriodId: 7, relatedTransactionId: "p1", items }),
-          tx({ id: "u1", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 1, scoringPeriodId: 8, relatedTransactionId: "a1", items }),
+          tx({ id: "u1", type: "TRADE_UPHOLD", status: "EXECUTED", teamId: 2, scoringPeriodId: 8, relatedTransactionId: "a1", items }),
         ],
       },
     ];

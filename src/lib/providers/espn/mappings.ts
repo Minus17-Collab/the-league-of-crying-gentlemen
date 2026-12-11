@@ -67,18 +67,16 @@ export function mapEspnLineupSlot(slotId: number): string | null {
  * automatically wherever this map is consumed (see
  * `scripts/backfill-supabase.mjs`'s `resolveStatPoints`).
  *
- * NOT resolved: this league's 2023 scoring config carries MULTI-key
- * `pointsOverrides` on rush yardage/TD stats (statIds 24, 25, 26, 35,
- * 36, 37, 38) keyed "1","2","3","4","15" — integers that do NOT match
- * either ESPN's lineupSlotId or defaultPositionId vocabularies used
- * elsewhere in this codebase. This looks like a position- or
- * roster-slot-based bonus scheme unique to the 2023 season, but which
- * integers map to which position could not be confirmed from public
- * references or this league's other data. Needs commissioner
- * confirmation before being modeled — see AGENTS.md "When
- * requirements are ambiguous". The base (non-override) `points`
- * value for these stats (0 for all seven in 2023) IS used as a
- * fallback wherever this map is consumed.
+ * 2023 rushing overrides (resolved 2026-12-10): this league's 2023
+ * scoring config carries MULTI-key `pointsOverrides` on rush yardage/TD
+ * stats (statIds 24, 25, 26, 35, 36, 37, 38) keyed "1","2","3","4","15".
+ * Keys 1-4 are ESPN position ids QB, RB, WR, TE: modeling them that way
+ * reproduces ESPN's appliedTotal for all 2,043 2023 player-weeks. Key
+ * "15" matches no player position and is never needed. The 2023
+ * `scoring_rules` hold these as `position_filter` rows (one-off
+ * correction, owner-approved 2026-12-10). The ingestion scripts still
+ * read only the base `points` (0 for all seven in 2023), so never
+ * re-seed 2023 rules from ESPN without re-adding those rows.
  */
 export const ESPN_STAT_ID_TO_KEY: Record<number, string> = {
   // Passing

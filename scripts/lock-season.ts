@@ -1,6 +1,8 @@
 /**
  * Lock a finished season (plan P4a, owner decision Q4 — automatic
- * detection, owner-approved lock).
+ * detection, owner-approved lock). Plan P4c: a lock also creates the
+ * next season — an unlocked `seasons` row must always exist for
+ * pickSyncSeason, and without one the sync fails three times a week.
  *
  *   node --env-file=.env.local scripts/lock-season.ts --year 2026
  *       Preview only: prints the canLock gate results and what would
@@ -14,7 +16,13 @@
  *   node --env-file=.env.local scripts/lock-season.ts --year 2026 --confirm
  *       Owner-approved lock: re-runs the gates, sets seasons.is_locked
  *       — only that column — then runs compute-draft-grades.mjs --year
- *       and compute-records.mjs as child processes.
+ *       and compute-records.mjs as child processes, then creates the
+ *       year+1 season with the locked season's format settings, roster
+ *       slots and scoring rules (no-op if it already exists).
+ *   node --env-file=.env.local scripts/lock-season.ts --year 2026 --create-next-only
+ *       Re-runs only the create-next-season step — for when --confirm's
+ *       lock and graders succeeded but the season copy failed. Requires
+ *       the --year season to be locked.
  *
  * Gate semantics live in scripts/lib/can-lock.ts (all matchups final,
  * every week 1..champWeek covered, exactly one championship game in the
@@ -38,21 +46,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../src/lib/supabase/database.types.ts";
 import { fetchAllRows, fetchAllRowsIn } from "../src/lib/data/fetchAllRows.ts";
 import { championshipWeek } from "./lib/sync-helpers.mjs";
+import { planNextSeason } from "./lib/next-season.ts";
 import {
   canLock,
   type CanLockResult,
 } from "./lib/can-lock.ts";
 
-type SeasonRow = Pick<
-  Database["public"]["Tables"]["seasons"]["Row"],
-  | "id"
-  | "year"
-  | "is_locked"
-  | "lock_pending_at"
-  | "regular_weeks"
-  | "playoff_teams"
-  | "playoff_matchup_period_length"
->;
+type SeasonRow = Database["public"]["Tables"]["seasons"]["Row"];
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -80,9 +80,7 @@ async function loadSeason(
 ): Promise<SeasonRow> {
   const { data, error } = await supabase
     .from("seasons")
-    .select(
-      "id, year, is_locked, lock_pending_at, regular_weeks, playoff_teams, playoff_matchup_period_length",
-    )
+    .select("*")
     .eq("year", year);
   if (error) throw error;
   if ((data ?? []).length !== 1) {
@@ -241,10 +239,117 @@ export async function runLockCheck(opts: {
 }
 
 /**
+ * Create the season after `season` (P4c): insert year + 1 with the
+ * source season's format settings, then copy its roster_slots and
+ * scoring_rules. An existing year+1 row makes this a no-op so the step
+ * is safe to re-run. If a child insert fails the new season row is
+ * deleted — it is unlocked, so the seasons trigger allows the delete and
+ * the `on delete cascade` FKs remove any child rows that landed — so a
+ * failure never leaves half a season.
+ */
+export async function runCreateNextSeason(opts: {
+  supabase: SupabaseClient<Database>;
+  /** The season just locked — the source of the copied settings. */
+  season: SeasonRow;
+}): Promise<{ created: boolean; nextYear: number }> {
+  const { supabase, season } = opts;
+  const nextYear = season.year + 1;
+
+  const { data: existing, error: existingErr } = await supabase
+    .from("seasons")
+    .select("id")
+    .eq("year", nextYear)
+    .limit(1);
+  if (existingErr) throw existingErr;
+  if ((existing ?? []).length > 0) {
+    console.log(
+      `[next-season] Season ${nextYear} already exists — nothing to create.`,
+    );
+    return { created: false, nextYear };
+  }
+
+  const [rosterSlots, scoringRules] = await Promise.all([
+    fetchAllRows((from, to) =>
+      supabase
+        .from("roster_slots")
+        .select("*")
+        .eq("season_id", season.id)
+        .order("id")
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("scoring_rules")
+        .select("*")
+        .eq("season_id", season.id)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  const plan = planNextSeason({ season, rosterSlots, scoringRules });
+
+  const { error: seasonErr } = await supabase
+    .from("seasons")
+    .insert(plan.season);
+  if (seasonErr) throw seasonErr;
+
+  try {
+    if (plan.rosterSlots.length > 0) {
+      const { error } = await supabase
+        .from("roster_slots")
+        .insert(plan.rosterSlots);
+      if (error) throw error;
+    }
+    if (plan.scoringRules.length > 0) {
+      const { error } = await supabase
+        .from("scoring_rules")
+        .insert(plan.scoringRules);
+      if (error) throw error;
+    }
+  } catch (err) {
+    const { error: deleteErr } = await supabase
+      .from("seasons")
+      .delete()
+      .eq("id", plan.season.id);
+    if (deleteErr) {
+      console.error(
+        `[next-season] ROLLBACK FAILED — season ${nextYear} may be half-created ` +
+          `(${plan.season.id}); delete it manually. ${deleteErr.message}`,
+      );
+    }
+    throw err;
+  }
+
+  console.log(
+    `[next-season] Created season ${nextYear}: ${plan.rosterSlots.length} roster slots and ${plan.scoringRules.length} scoring rules copied from ${season.year}.`,
+  );
+  return { created: true, nextYear };
+}
+
+/**
+ * --create-next-only: the create-next-season step on its own, for
+ * re-running after a --confirm that locked the season but failed the
+ * copy. Refuses an unlocked season — copying an unfinished season's
+ * settings would carry in-progress values forward.
+ */
+export async function runCreateNextOnly(opts: {
+  supabase: SupabaseClient<Database>;
+  season: SeasonRow;
+}): Promise<{ created: boolean; nextYear: number }> {
+  const { season } = opts;
+  if (!season.is_locked) {
+    throw new Error(
+      `--create-next-only: season ${season.year} is not locked — refusing to copy an unfinished season.`,
+    );
+  }
+  return runCreateNextSeason(opts);
+}
+
+/**
  * --confirm: re-run the gates (the due gate is skipped when
  * lock_pending_at exists — it was only ever set after the due date
- * passed), then set is_locked (only that column) and run the post-lock
- * graders.
+ * passed), then set is_locked (only that column), run the post-lock
+ * graders, and create the next season.
  */
 export async function runLockConfirm(opts: {
   supabase: SupabaseClient<Database>;
@@ -252,9 +357,14 @@ export async function runLockConfirm(opts: {
   now: Date;
   /** Post-lock steps; injected in tests. Default: the real scripts. */
   runPostLock?: (year: number) => void;
+  /** Next-season creation; injected in tests. Default: the real insert. */
+  createNextSeason?: (season: SeasonRow) => Promise<unknown>;
 }): Promise<{ evaluation: LockEvaluation | null; locked: boolean }> {
   const { supabase, season, now } = opts;
   const runPostLock = opts.runPostLock ?? runPostLockScripts;
+  const createNextSeason =
+    opts.createNextSeason ??
+    ((s: SeasonRow) => runCreateNextSeason({ supabase, season: s }));
 
   if (season.is_locked) {
     throw new Error(
@@ -287,6 +397,12 @@ export async function runLockConfirm(opts: {
   console.log(`[confirm] Season ${season.year} is now locked.`);
 
   runPostLock(season.year);
+
+  // P4c: once this season is locked there is no unlocked season for the
+  // sync to write to — create year + 1 now. A failure here throws (exit
+  // 1) after runCreateNextSeason's own rollback; --create-next-only is
+  // the recovery.
+  await createNextSeason(season);
   return { evaluation, locked: true };
 }
 
@@ -308,8 +424,11 @@ async function main(): Promise<number> {
   const yearArg = parseFlagValue(argv, "--year");
   const checkFlag = argv.includes("--check");
   const confirmFlag = argv.includes("--confirm");
-  if (checkFlag && confirmFlag) {
-    throw new Error("--check and --confirm are mutually exclusive.");
+  const createNextOnlyFlag = argv.includes("--create-next-only");
+  if ([checkFlag, confirmFlag, createNextOnlyFlag].filter(Boolean).length > 1) {
+    throw new Error(
+      "--check, --confirm and --create-next-only are mutually exclusive.",
+    );
   }
   if (yearArg == null) {
     throw new Error("--year Y is required.");
@@ -332,6 +451,11 @@ async function main(): Promise<number> {
   if (confirmFlag) {
     const { locked } = await runLockConfirm({ supabase, season, now });
     return locked ? 0 : 1;
+  }
+
+  if (createNextOnlyFlag) {
+    await runCreateNextOnly({ supabase, season });
+    return 0;
   }
 
   if (checkFlag) {

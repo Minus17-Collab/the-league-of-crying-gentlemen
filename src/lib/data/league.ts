@@ -152,14 +152,27 @@ export async function getLastSuccessfulSyncAt(): Promise<Date | null> {
   }
 }
 
+/** Every season year that has teams to show, newest first. A season row
+ * created at lock time (lock-season.ts --confirm, P4c) sits unlocked
+ * with zero teams until the commissioner renews the league on ESPN and
+ * a sync fills them in — with no teams it has no standings, bracket or
+ * recaps to render, so it's filtered out here once rather than in each
+ * caller: the /history index, the /history/[year] and /recap/[year]
+ * static params, and the SeasonHeader prev/next pager all read this
+ * list. */
 export async function getSeasons(): Promise<number[]> {
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("seasons")
-    .select("year")
-    .order("year", { ascending: false });
-  if (error) throw error;
-  return (data ?? []).map((s) => s.year);
+  const [{ data: seasons, error: seasonsErr }, { data: teams, error: teamsErr }] =
+    await Promise.all([
+      supabase.from("seasons").select("id, year").order("year", { ascending: false }),
+      supabase.from("teams").select("season_id"),
+    ]);
+  if (seasonsErr) throw seasonsErr;
+  if (teamsErr) throw teamsErr;
+  const seasonsWithTeams = new Set((teams ?? []).map((t) => t.season_id));
+  return (seasons ?? [])
+    .filter((s) => seasonsWithTeams.has(s.id))
+    .map((s) => s.year);
 }
 
 /** The newest season whose `is_locked` flag is true, i.e. the newest

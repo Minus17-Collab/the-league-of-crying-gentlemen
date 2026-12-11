@@ -96,9 +96,14 @@ backfill safely (idempotent, safe to re-run).
 
 ## Adding a new season
 
+The normal path is automatic: `lock-season.ts --confirm` creates the
+following year right after locking, copying the locked season's format
+settings, roster slots, and scoring rules (see "Locking a season"). The
+manual steps below are for standing up a season outside that flow:
+
 1. Confirm the season appears in `fetchAvailableSeasons()` (backed by
    ESPN's `previousSeasons` in `mSettings`).
-2. Insert a `seasons` row (or let the sync job do it, once implemented).
+2. Insert a `seasons` row.
 3. Insert that season's `scoring_rules` and `roster_slots` — do not copy
    silently from a prior season if anything changed; confirm with the
    league owner.
@@ -156,7 +161,15 @@ without the owner's approval.
    season year. That run skips the sync and instead runs
    `lock-season.ts --confirm`, which re-runs the data gates, sets
    `is_locked = true`, then runs `compute-draft-grades.mjs --year Y` and
-   `compute-records.mjs` itself.
+   `compute-records.mjs` itself, and finally **creates the year+1
+   season**: a `seasons` row copying the locked season's format settings
+   (`league_id`, `espn_league_id`, `regular_weeks`, `playoff_teams`,
+   `playoff_matchup_period_length`, `draft_type`, `keeper_count`,
+   `divisions` — `is_locked=false`, `lock_pending_at=null`,
+   `exclude_from_alltime=false`), plus copies of every `roster_slots`
+   and `scoring_rules` row. If a season row for year+1 already exists,
+   the step is a no-op; if a child insert fails, the new season row is
+   deleted again so a failure never leaves half a season.
 
 To preview the gate results without writing anything:
 
@@ -165,18 +178,45 @@ node --env-file=.env.local scripts/lock-season.ts --year 2026
 ```
 
 The same command with `--confirm` also works locally after the owner's
-yes in the thread — `--check` and `--confirm` are mutually exclusive and
-an already-locked season is refused.
+yes in the thread. `--check`, `--confirm` and `--create-next-only` are
+mutually exclusive flags, and they disagree on what the season must be:
+`--check` and `--confirm` refuse an already-locked season, while
+`--create-next-only` requires one — it refuses `--year` unless that
+season is already locked, because it copies a finished season's
+settings rather than an in-progress one.
 
 If `compute-draft-grades.mjs` or `compute-records.mjs` fails after
 `--confirm` has set `is_locked`, the season **stays locked** and a
 re-run of `--confirm` refuses (it never re-locks). Recover by running
-the two graders by hand:
+the two graders by hand, then re-create the next season locally:
+`--confirm` exited before reaching the create step, and nothing in
+`sync.yml` runs `--create-next-only` — the scheduled path only runs
+`--check`, and a re-dispatched `--confirm` is refused on the
+already-locked season — so it must be run by hand:
 
 ```bash
 node --env-file=.env.local scripts/compute-draft-grades.mjs --year <year>
 node --env-file=.env.local scripts/compute-records.mjs
+node --env-file=.env.local scripts/lock-season.ts --year <year> --create-next-only
 ```
+
+If instead only the next-season creation failed after the lock (the
+season stays locked in that case too), the last command above is the
+whole recovery — `--year` must name a locked season.
+
+**After the lock: the next season already exists but ESPN doesn't.**
+The sync's `pickSyncSeason` selects the fresh year+1 row as soon as the
+old season locks, but ESPN only stands up that league when the
+commissioner renews it — usually months later. Until then the sync logs
+`ESPN has no <year> league yet — nothing to sync`, writes no `sync_runs`
+row, sets `SYNC_STATUS=idle`, and exits 0 — and `sync.yml` skips the
+site rebuild and the success Discord message for idle runs. This is
+expected and quiet, not a failure. The same "no league yet" payload for
+a season that already has `teams` rows is treated as an outage instead —
+the run fails loudly. If the league's rules or roster format change for
+the new season, re-seed its `scoring_rules` / `roster_slots` before the
+draft (see `scripts/seed-2026.mjs` for the ESPN-derived seed shape) —
+the auto-created rows are last year's settings verbatim.
 
 Once `is_locked` is true, a `BEFORE INSERT OR UPDATE OR DELETE` trigger
 (`enforce_season_unlocked`, migration `20261210000001_season_lock.sql`)
@@ -189,10 +229,6 @@ rows must stay writable. A separate `BEFORE UPDATE OR DELETE` trigger on
 `seasons` refuses deletes of a locked row and blocks all updates to it
 except the `is_locked` flip itself — which may also clear
 `lock_pending_at` in the same step — or passing the bypass below.
-
-Once 2026 is locked, the sync has no unlocked season left to write —
-a 2027 `seasons` row must exist first (TBD by owner; see "Adding a new
-season").
 
 ### Correcting data inside a locked season (bypass)
 
