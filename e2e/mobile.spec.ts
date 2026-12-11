@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const NAV_LABELS = ["History", "H2H", "Managers", "Draft", "Hall of Fame"];
+const NAV_LABELS = ["History", "H2H", "Managers", "Hall of Fame", "Draft"];
 
 const MANAGER_DETAIL = "/managers/9c8b9b54-5487-4186-857d-ab2a36e494ad";
 const MANAGER_DETAIL_2 = "/managers/04c7f65e-d0e0-483a-a938-dab3a4adb11d";
@@ -57,6 +57,21 @@ test.describe("mobile (375px)", () => {
     await expect(page).toHaveURL(/\/h2h$/);
     await expect(menuButton).toHaveAttribute("aria-expanded", "false");
     await expect(panel).toBeHidden();
+  });
+
+  test("menu lists links in the agreed order", async ({ page }) => {
+    await page.goto("/");
+    const menuButton = page.getByRole("button", { name: "Menu" });
+    await menuButton.click();
+    await expect(menuButton).toHaveAttribute("aria-expanded", "true");
+
+    const texts = (
+      await page
+        .locator("#mobile-nav-panel")
+        .getByRole("link")
+        .allInnerTexts()
+    ).map((text) => text.trim());
+    expect(texts).toEqual(NAV_LABELS);
   });
 
   test("menu does not reopen after leaving and coming back", async ({ page }) => {
@@ -205,6 +220,17 @@ test.describe("desktop (1280px)", () => {
     for (const label of NAV_LABELS) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
+  });
+
+  test("header nav links are in the agreed order", async ({ page }) => {
+    await page.goto("/");
+    const texts = (
+      await page
+        .locator('header nav[aria-label="Main"]')
+        .getByRole("link")
+        .allInnerTexts()
+    ).map((text) => text.trim());
+    expect(texts).toEqual(NAV_LABELS);
   });
 
   test("standings table shows no scroll fade when it fits", async ({ page }) => {
