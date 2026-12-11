@@ -47,7 +47,7 @@ function ManagerCard({
     <Link
       href={`/managers/${manager.franchiseId}`}
       data-testid="manager-card"
-      className={`group flex flex-col gap-4 rounded-xl border border-gold-500/25 bg-charcoal-700 p-5 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-lg hover:shadow-black/30 ${
+      className={`group flex flex-col gap-4 rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-5 shadow-lg shadow-black/20 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-lg hover:shadow-black/30 ${
         retired ? "opacity-80 hover:opacity-100" : ""
       }`}
     >
