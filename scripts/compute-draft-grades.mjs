@@ -294,6 +294,21 @@ function matchAdpPlayer(adpPlayer, lookup) {
   return lookup.byName.get(normalizeName(adpPlayer.name)) ?? null;
 }
 
+/** Day-precision comparison: is the ADP file's `meta.end_date`
+ * ("YYYY-MM-DD") after the league's own draft day? `leagueDraftDate` is
+ * whatever fetch-historical-adp.mjs wrote — an ISO string (ESPN's ms
+ * epoch converted at fetch time). Absent on pre-2026 files; those years
+ * change nothing. */
+function adpWindowAfterDraft(adpData) {
+  const endDate = adpData?.meta?.end_date;
+  const draftDate = adpData?.leagueDraftDate;
+  if (typeof endDate !== "string" || draftDate == null) return null;
+  const ms = new Date(draftDate).getTime();
+  if (Number.isNaN(ms)) return null;
+  const draftDay = new Date(ms).toISOString().slice(0, 10);
+  return endDate > draftDay ? { endDate, draftDay } : null;
+}
+
 // ---- main ----
 
 // PostgREST caps responses at 1000 rows. Page every read that can grow
@@ -431,9 +446,14 @@ async function main() {
 
   // ADP lookup per year
   const adpLookupByYear = new Map();
+  const lateAdpWindows = []; // P4c: years whose ADP window postdates the draft
   for (const season of seasonRows) {
     try {
       const adpData = loadJson(`data/history/adp-${season.year}.json`);
+      const late = adpWindowAfterDraft(adpData);
+      if (late) {
+        lateAdpWindows.push({ year: season.year, ...late });
+      }
       const playerLookup = buildPlayerLookup(players);
       const adpByInternalPlayerId = new Map();
       let unmatched = 0;
@@ -542,12 +562,27 @@ async function main() {
     if (error) throw new Error(`draft_pick_grades upsert failed: ${error.message}`);
   }
 
-  await recordDataGap(picksWithNoAdp, unmatchedDraftedPlayers, gradablePicks.length);
+  await recordDataGap(picksWithNoAdp, unmatchedDraftedPlayers, gradablePicks.length, lateAdpWindows);
 
   log("done");
 }
 
-async function recordDataGap(picksWithNoAdp, unmatchedDraftedPlayers, totalPicks) {
+async function recordDataGap(picksWithNoAdp, unmatchedDraftedPlayers, totalPicks, lateAdpWindows = []) {
+  // P4c: when a season's ADP window closed after this league's own draft
+  // date, that year's Draft Night Grade compares picks to a market that
+  // had already seen preseason (and part of week 1) — say so in the row.
+  const lateNote =
+    lateAdpWindows.length === 0
+      ? ""
+      : " Additionally, for " +
+        lateAdpWindows
+          .map(
+            (w) =>
+              `${w.year} (league draft ${w.draftDay}, FFC ADP window ending ${w.endDate})`,
+          )
+          .join(", ") +
+        ", the ADP window closed after this league's own draft, so that " +
+        "year's Draft Night Grade is less comparable than other years'.";
   const description =
     "Draft Night Grade uses Fantasy Football Calculator's public historical " +
     "PPR ADP (fantasyfootballcalculator.com/api/v1/adp/ppr), a market-wide " +
@@ -555,14 +590,16 @@ async function recordDataGap(picksWithNoAdp, unmatchedDraftedPlayers, totalPicks
     "draft date, 8-team format (2023 only), or draftees. Players are matched " +
     "to our `players` table by normalized name (D/ST by team mascot); " +
     `${picksWithNoAdp} of ${totalPicks} picks had no ADP match and were left ` +
-    "null rather than guessed. Separately, 2023 running back season_points " +
-    "are already known to be undercounted (see the 2023 rush-yardage " +
-    "scoring-override gap in data/history/SUMMARY.md), which flows into that " +
-    "year's Regrade/VOE numbers until that gap is resolved.";
+    "null rather than guessed. season_points come from stored lineup " +
+    "points, which match ESPN for every graded pick in 2023-2025 (verified " +
+    "2026-12-10); the 2023 per-position rushing values were added to " +
+    "scoring_rules on 2026-12-10, so a recompute from stat_lines also " +
+    "matches ESPN." +
+    lateNote;
   const assumption =
     "Treat Draft Night Grade as an approximate, third-party-sourced " +
     "estimate ('vs. market ADP') rather than ground truth; Regrade/VOE is " +
-    "exact for 2024-2025 and approximate for 2023 RBs specifically.";
+    "exact for every season.";
 
   const { data: existing, error: existingErr } = await supabase
     .from("data_gaps")
