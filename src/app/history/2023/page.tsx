@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getFoundingSeason, getSeasons } from "@/lib/data/league";
 import { SeasonHeader, formatChips } from "@/components/SeasonHeader";
+import { ScrollTable } from "@/components/ScrollTable";
 
 export const metadata: Metadata = {
   title: "2023 Founding Season",
@@ -37,12 +38,13 @@ export default async function FoundingSeasonPage() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-subheading text-lg text-gold-400">Final Standings</h2>
-        <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+        <ScrollTable fade fadeFromClassName="from-charcoal-800" wrapperClassName="-mx-6" className="max-w-full px-6">
+        <table className="w-full min-w-[44rem] border-collapse overflow-clip rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
           <caption className="sr-only">Final standings</caption>
           <thead>
             <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left text-ivory/75">
               <th scope="col" className="px-4 py-3 font-medium">Rank</th>
-              <th scope="col" className="px-4 py-3 font-medium">Team</th>
+              <th scope="col" className="px-4 py-3 font-medium sticky -left-6 z-10 bg-charcoal-600 md:static md:bg-transparent">Team</th>
               <th scope="col" className="px-4 py-3 font-medium">Manager</th>
               <th scope="col" className="px-4 py-3 font-medium">Record</th>
               <th scope="col" className="px-4 py-3 font-medium">Points For</th>
@@ -60,7 +62,7 @@ export default async function FoundingSeasonPage() {
                     team.finalRank
                   )}
                 </td>
-                <td className="px-4 py-3">{team.name.trim()}</td>
+                <td className="sticky -left-6 z-10 bg-charcoal-700 px-4 py-3 md:static md:bg-transparent">{team.name.trim()}</td>
                 <td className="px-4 py-3 text-ivory/75">{team.managerName}</td>
                 <td className="px-4 py-3">
                   {team.wins}-{team.losses}
@@ -73,6 +75,7 @@ export default async function FoundingSeasonPage() {
             ))}
           </tbody>
         </table>
+        </ScrollTable>
       </section>
 
       {season.champion && (

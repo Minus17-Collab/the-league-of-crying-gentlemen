@@ -10,6 +10,7 @@ const MANAGER_DETAIL_4 = "/managers/9f44fd43-b6d9-4d76-8eb6-477a9b0bd50e";
 const ROUTES = [
   "/",
   "/history/2025",
+  "/history/2023",
   "/h2h",
   "/managers",
   MANAGER_DETAIL,
