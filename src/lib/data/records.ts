@@ -79,8 +79,9 @@ export interface SeasonRecordEntry {
 }
 
 /** Years with a dedicated /records/[year] page and per-season
- * leaderboards -- i.e. every COMPLETED season except season 1 (2023,
- * materially different scoring rules and team count; see
+ * leaderboards -- i.e. every COMPLETED season except the ones flagged
+ * `seasons.exclude_from_alltime` (season 1, 2023: materially different
+ * scoring rules and team count; owner decision 2026-12-08, see
  * data/history/SUMMARY.md), mirroring the `completed` season set in
  * scripts/compute-records.mjs's main() (keep the two in sync). An
  * in-progress season has no season-total/streak/luck numbers to show
@@ -89,18 +90,17 @@ export interface SeasonRecordEntry {
  * categories on the Hall of Fame page; see getAllTimeRecords, which
  * has no season filtering of its own and just reflects whatever
  * compute-records.mjs wrote. */
-const PERMANENTLY_EXCLUDED_SEASON_YEARS = [2023];
 
 /** Every completed season year with a per-season page, newest first. */
 export async function getIncludedSeasonYears(): Promise<number[]> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("seasons")
-    .select("year, is_locked")
+    .select("year, is_locked, exclude_from_alltime")
     .order("year", { ascending: false });
   if (error) throw error;
   return (data ?? [])
-    .filter((s) => s.is_locked && !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year))
+    .filter((s) => s.is_locked && !s.exclude_from_alltime)
     .map((s) => s.year);
 }
 
@@ -350,11 +350,11 @@ export async function getAllTimeLeaderboards(
 ): Promise<Map<string, LeaderboardRowDisplay[]>> {
   const supabase = createClient();
   const [{ data: seasons, error }, franchiseNames] = await Promise.all([
-    supabase.from("seasons").select("id, year, is_locked"),
+    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime"),
     getFranchiseNames(),
   ]);
   if (error) throw error;
-  const weeklyEligible = (seasons ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const weeklyEligible = (seasons ?? []).filter((s) => !s.exclude_from_alltime);
   const completed = weeklyEligible.filter((s) => s.is_locked);
 
   const completedGames = await loadTeamWeekResults(completed);
@@ -392,17 +392,18 @@ export interface SingleGameRecordEntry {
 /**
  * One-game records (biggest blowout, heartbreak loss, ...) ranked at
  * build time from regular-season scores, same seasons as the single-week
- * records: every season but 2023, including finished weeks of a season
- * in progress. Holders are the rank-1 rows, so ties share the record.
+ * records: every season not flagged `exclude_from_alltime`, including
+ * finished weeks of a season in progress. Holders are the rank-1 rows,
+ * so ties share the record.
  */
 export async function getSingleGameRecords(): Promise<SingleGameRecordEntry[]> {
   const supabase = createClient();
   const [{ data: seasons, error }, franchiseNames] = await Promise.all([
-    supabase.from("seasons").select("id, year"),
+    supabase.from("seasons").select("id, year, exclude_from_alltime"),
     getFranchiseNames(),
   ]);
   if (error) throw error;
-  const eligible = (seasons ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const eligible = (seasons ?? []).filter((s) => !s.exclude_from_alltime);
   const boards = singleGameLeaderboards(await loadTeamWeekResults(eligible));
 
   return SINGLE_GAME_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
@@ -438,17 +439,18 @@ export interface ComputedRecordEntry {
 
 /**
  * Career points, worst win percentage and lowest playoff run: ranked at
- * build time from locked seasons (2023 excluded), the same games the
- * stored career and playoff records use. They have no record_results row.
+ * build time from locked, non-excluded seasons (see
+ * `seasons.exclude_from_alltime`), the same games the stored career and
+ * playoff records use. They have no record_results row.
  */
 export async function getComputedRecords(): Promise<ComputedRecordEntry[]> {
   const supabase = createClient();
   const [{ data: seasons, error }, franchiseNames] = await Promise.all([
-    supabase.from("seasons").select("id, year, is_locked"),
+    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime"),
     getFranchiseNames(),
   ]);
   if (error) throw error;
-  const completed = (seasons ?? []).filter((s) => s.is_locked && !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
+  const completed = (seasons ?? []).filter((s) => s.is_locked && !s.exclude_from_alltime);
   const boards = computedLeaderboards(await loadTeamWeekResults(completed));
   return COMPUTED_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
 }

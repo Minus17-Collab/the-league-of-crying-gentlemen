@@ -35,12 +35,16 @@ When you move a value between the two contexts, update **all three** workflows
 *and* the "GitHub Pages + Actions" section of `RUNBOOK.md` in the same commit.
 
 ### 2. Node 22 is a floor, not a preference
-Fixed in `01379e7`. `package.json` pins `packageManager: pnpm@11.21.0`, and
-pnpm 11 requires Node >= 22.13. All three workflows must set
-`node-version: 22`. Anything lower fails at `pnpm install`.
+Fixed in `01379e7`, raised to 22.18 by plan P3 (2026-12-10). `package.json`
+pins `packageManager: pnpm@11.21.0`, and pnpm 11 requires Node >= 22.13 —
+but the real floor is now 22.18: `scripts/sync-espn.mjs`,
+`scripts/fill-lineup-points.ts` and `scripts/check-integrity.ts` import
+`.ts` modules via Node's built-in type stripping, unflagged only as of
+22.18. All three workflows must set `node-version: 22` (resolves to the
+latest 22.x). Anything below 22.13 fails at `pnpm install`; 22.13–22.17
+installs fine but the sync dies on its `.ts` import.
 
-Note: `devDependencies` still carries `@types/node: ^20` while the runtime is
-22. Bump deliberately if you start using Node 22-only APIs.
+Note: `devDependencies` carries `@types/node: ^22`, matching the runtime.
 
 ### 3. `pnpm typecheck` must run `next typegen` first
 Fixed in `dde0228`. `pnpm typecheck` is `next typegen && tsc --noEmit`. Next 16

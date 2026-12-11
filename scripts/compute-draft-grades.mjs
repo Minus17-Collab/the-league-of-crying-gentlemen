@@ -1,4 +1,4 @@
-// Computes `draft_pick_grades` for every locked season (see AGENTS.md
+// Computes `draft_pick_grades` for a season (see AGENTS.md
 // "Seasons are immutable once locked" and ROADMAP.md 3.5.2 "Draft
 // grading"). Two independent gradings, both explained in detail in
 // src/lib/grading/draftGrades.ts's header comment — THIS FILE MIRRORS
@@ -15,20 +15,62 @@
 //
 // Run with:
 //   node --env-file=.env.local scripts/fetch-historical-adp.mjs   (once)
+//   node --env-file=.env.local scripts/compute-draft-grades.mjs --year 2026
+//       writes grades for that season's picks only (Q8, freeze grades:
+//       earlier seasons feed the decay curve as inputs but are never
+//       written — their draft_pick_grades rows stay byte-identical
+//       across a later season's lock).
 //   node --env-file=.env.local scripts/compute-draft-grades.mjs
+//       REFUSED in write mode: without --year there's no way to limit
+//       writes to the season being locked, so the run exits instead of
+//       upserting locked seasons' rows (Q8).
+//   node --env-file=.env.local scripts/compute-draft-grades.mjs --dry-run --year 2026
+//       in-memory only: grades that season's picks without the
+//       locked-only filter, prints the rows as JSON, writes nothing
+//       (plan P3 — a null-points check fires loudly first, see below).
+//
+//   --dry-run without --year still previews every locked season.
 
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
+import { dryRunFetch } from "./lib/sync-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 
+const DRY_RUN = process.argv.includes("--dry-run");
+const yearFlagIndex = process.argv.indexOf("--year");
+const YEAR = yearFlagIndex >= 0 ? Number(process.argv[yearFlagIndex + 1]) : null;
+if (yearFlagIndex >= 0 && !Number.isInteger(YEAR)) {
+  console.error("--year requires a number.");
+  process.exit(1);
+}
+
+// Q8 (owner decision 2026-12-08): writes only ever touch the --year
+// season's draft_pick_grades rows — locked seasons feed the curve as
+// inputs and must stay byte-identical across a later season's lock.
+// Without --year there is no write scope, so write mode refuses
+// outright; --dry-run stays open for all-seasons previews.
+if (!DRY_RUN && YEAR == null) {
+  console.error(
+    "compute-draft-grades: refusing to write without --year Y. " +
+      "Grades freeze per season (Q8): pass the season being locked, or use --dry-run to preview.",
+  );
+  process.exit(1);
+}
+
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY,
-  { auth: { autoRefreshToken: false, persistSession: false } },
+  {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global:
+      DRY_RUN && process.env.NEXT_PUBLIC_SUPABASE_URL
+        ? { fetch: dryRunFetch(process.env.NEXT_PUBLIC_SUPABASE_URL, fetch) }
+        : undefined,
+  },
 );
 
 function log(...args) {
@@ -274,17 +316,37 @@ async function fetchAllRows(query, orderBy) {
 async function main() {
   log("loading locked seasons, draft picks, players, lineup entries...");
 
-  const { data: seasons, error: seasonsErr } = await supabase
-    .from("seasons")
-    .select("id, year, is_locked")
-    .eq("is_locked", true);
+  // Curve inputs are always every locked season. --year Y adds that
+  // season to the input set even when it isn't locked yet (the
+  // lock-season --confirm flow locks first, but a manual run shouldn't
+  // depend on that ordering); the WRITE set below is then narrowed to
+  // just that year, so input seasons' rows are never touched (Q8).
+  let seasonsQuery = supabase.from("seasons").select("id, year, is_locked");
+  if (DRY_RUN && YEAR != null) {
+    seasonsQuery = seasonsQuery.eq("year", YEAR);
+  } else {
+    seasonsQuery = seasonsQuery.eq("is_locked", true);
+  }
+  const { data: seasons, error: seasonsErr } = await seasonsQuery;
   if (seasonsErr) throw seasonsErr;
-  if (!seasons || seasons.length === 0) {
-    log("no locked seasons found — nothing to grade.");
+  const seasonRows = seasons ?? [];
+  if (YEAR != null && !seasonRows.some((s) => s.year === YEAR)) {
+    const { data: target, error: targetErr } = await supabase
+      .from("seasons")
+      .select("id, year, is_locked")
+      .eq("year", YEAR);
+    if (targetErr) throw targetErr;
+    if (!target || target.length !== 1) {
+      throw new Error(`Expected exactly one season with year ${YEAR}, found ${(target ?? []).length}.`);
+    }
+    seasonRows.push(target[0]);
+  }
+  if (seasonRows.length === 0) {
+    log(YEAR != null ? `no season ${YEAR} in scope — nothing to grade.` : "no locked seasons found — nothing to grade.");
     return;
   }
-  const seasonIds = seasons.map((s) => s.id);
-  const yearBySeasonId = new Map(seasons.map((s) => [s.id, s.year]));
+  const seasonIds = seasonRows.map((s) => s.id);
+  const yearBySeasonId = new Map(seasonRows.map((s) => [s.id, s.year]));
 
   const picks = await fetchAllRows(
     supabase
@@ -310,7 +372,7 @@ async function main() {
   const lineupEntries = await fetchAllRows(
     supabase
       .from("lineup_entries")
-      .select("player_id, team_id, points")
+      .select("player_id, team_id, week, points")
       .in("team_id", teams.map((t) => t.id)),
     "id",
   );
@@ -328,9 +390,48 @@ async function main() {
     );
   }
 
+  // Fail loudly on null points in final weeks (P3): a null row in a
+  // played week silently undercounts season_points. Final (season, week)
+  // = every matchup in it is_final — mirror of checks.ts finalWeeks
+  // (this file stays plain JS; keep the two in sync).
+  const matchups = await fetchAllRows(
+    supabase
+      .from("matchups")
+      .select("season_id, week, is_final")
+      .in("season_id", seasonIds),
+    "id",
+  );
+  const weekFinal = new Map();
+  for (const m of matchups) {
+    const key = `${m.season_id}:${m.week}`;
+    weekFinal.set(key, (weekFinal.get(key) ?? true) && m.is_final);
+  }
+  const finalWeekSet = new Set(
+    [...weekFinal].filter(([, ok]) => ok).map(([key]) => key),
+  );
+  const nullPointsFinalWeeks = new Map();
+  for (const entry of lineupEntries) {
+    if (entry.points != null) continue;
+    const seasonId = seasonIdByTeamId.get(entry.team_id);
+    if (!seasonId || !finalWeekSet.has(`${seasonId}:${entry.week}`)) continue;
+    const key = `${seasonId}:${entry.week}`;
+    nullPointsFinalWeeks.set(key, (nullPointsFinalWeeks.get(key) ?? 0) + 1);
+  }
+  const nullPointReport = [...nullPointsFinalWeeks].map(([key, count]) => {
+    const [seasonId, week] = key.split(":");
+    return { season_id: seasonId, year: yearBySeasonId.get(seasonId), week: Number(week), rows: count };
+  });
+  if (!DRY_RUN && nullPointReport.length > 0) {
+    throw new Error(
+      `lineup_entries.points is null on ${nullPointReport.reduce((n, r) => n + r.rows, 0)} rows in final weeks ` +
+        JSON.stringify(nullPointReport) +
+        " — run scripts/fill-lineup-points.ts first (P3).",
+    );
+  }
+
   // ADP lookup per year
   const adpLookupByYear = new Map();
-  for (const season of seasons) {
+  for (const season of seasonRows) {
     try {
       const adpData = loadJson(`data/history/adp-${season.year}.json`);
       const playerLookup = buildPlayerLookup(players);
@@ -403,10 +504,38 @@ async function main() {
     };
   });
 
-  log("upserting", rows.length, "draft_pick_grades rows...");
+  if (DRY_RUN) {
+    console.log(
+      JSON.stringify(
+        { years: seasonRows.map((s) => s.year), nullPointsInFinalWeeks: nullPointReport, rows },
+        null,
+        2,
+      ),
+    );
+    if (nullPointReport.length > 0) {
+      warn("final (season, week)s still have null lineup points — the P3 fill is not complete.");
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  // Q8 freeze-write: the curve was computed over every locked season,
+  // but the upsert is narrowed to the --year season's picks only. Other
+  // seasons' draft_pick_grades rows stay byte-identical — verified by
+  // the Q8 acceptance (2023–2025 rows identical before/after locking
+  // 2026).
+  const yearSeasonIds = new Set(
+    seasonRows.filter((s) => s.year === YEAR).map((s) => s.id),
+  );
+  const seasonIdByPickId = new Map(picks.map((p) => [p.id, p.season_id]));
+  const rowsToWrite = rows.filter((r) =>
+    yearSeasonIds.has(seasonIdByPickId.get(r.draft_pick_id)),
+  );
+
+  log(`upserting ${rowsToWrite.length} draft_pick_grades rows for season ${YEAR} (${rows.length - rowsToWrite.length} input rows skipped)...`);
   const chunkSize = 500;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const chunk = rows.slice(i, i + chunkSize);
+  for (let i = 0; i < rowsToWrite.length; i += chunkSize) {
+    const chunk = rowsToWrite.slice(i, i + chunkSize);
     const { error } = await supabase
       .from("draft_pick_grades")
       .upsert(chunk, { onConflict: "draft_pick_id" });

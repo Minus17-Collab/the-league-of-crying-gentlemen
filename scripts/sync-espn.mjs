@@ -15,6 +15,11 @@
 // draft_picks upsert on natural keys (season must not be locked). A
 // shrink guard aborts any replace that would lose >20% of existing rows.
 //
+// Season lock (P4a, owner decision Q4): a season whose lock_pending_at
+// is set is awaiting the owner's lock approval, so the sync treats it
+// as read-only — it skips every write step and exits 0 rather than
+// mutating data that is about to be frozen.
+//
 // Run with:
 //   node --env-file=.env.local scripts/sync-espn.mjs
 //   node --env-file=.env.local scripts/sync-espn.mjs --dry-run   (reads only)
@@ -44,6 +49,11 @@ import {
   sanitizeEspnPayload,
   statRowsForWeek,
 } from "./lib/sync-helpers.mjs";
+// Plan P3: the lineup-points fill is shared with scripts/fill-lineup-points.ts
+// through scripts/lib/lineup-points.ts (one implementation — R-03). .mjs -> .ts
+// imports are fine on Node >= 22.18, the same built-in type stripping
+// check-integrity.ts already relies on.
+import { runLineupPointsFill, starterSumMismatch } from "./lib/lineup-points.ts";
 
 const LEAGUE_ID = process.env.ESPN_LEAGUE_ID ?? "771894515";
 const ARCHIVE_DIR = "data/espn-raw";
@@ -75,6 +85,10 @@ const MODE = DRY_RUN ? "[dry-run]" : OUT_FILE ? "[out]" : null;
 // (P2 owner decision); the (season_id, external_id) upsert makes it
 // safe to re-run.
 const BACKFILL_TRANSACTIONS = process.argv.includes("--backfill-transactions");
+// --backfill-stats re-fetches stat lines (and refills lineup points) for
+// every week so far, one replace-week call per week (plan P3: the old
+// sync missed late games, so weeks 1-11 lack stats for some starters).
+const BACKFILL_STATS = process.argv.includes("--backfill-stats");
 
 // Row sets collected for --out. Keyed by table; serialized with sorted
 // keys/rows so two runs byte-diff cleanly.
@@ -86,6 +100,7 @@ const plannedWrites = {
   draft_picks: [],
   transactions: [],
   team_records: [],
+  lineup_points: [],
 };
 
 function recordPlanned(table, rows) {
@@ -122,7 +137,7 @@ const MAX_FETCH_ATTEMPTS = 4;
 
 async function fetchWithRetry(url, options) {
   let lastErr;
-  for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt += 1) {
     try {
       const res = await fetch(url, options);
       if (!RETRYABLE_STATUSES.has(res.status) || attempt === MAX_FETCH_ATTEMPTS) {
@@ -577,6 +592,39 @@ async function syncStatLines(seasonId, year, weeks) {
   return totalRows;
 }
 
+// Recompute lineup_entries.points for the weeks just synced (plan P3,
+// finding F-03) — same fill logic as scripts/fill-lineup-points.ts. Points
+// come from stat_lines + the season's scoring_rules via computePoints;
+// ESPN's appliedTotal is only a cross-check. In write mode a STOP
+// condition (starter-sum mismatch > 0.01, UNKNOWN position) throws, so
+// this step reports failed in sync_runs like the other partial-failure
+// steps; a starter with no stat lines scores 0 and is only logged
+// (owner decision 2026-12-10).
+async function fillLineupPoints(season, weeks) {
+  const result = await runLineupPointsFill({
+    supabase,
+    season,
+    weeks,
+    fetchBoxscore: (week) => espnForWeek(season.year, week, "mBoxscore"),
+    write: !NO_WRITE,
+  });
+  recordPlanned("lineup_points", result.rows);
+  if (NO_WRITE) {
+    for (const s of result.starterSums) {
+      if (starterSumMismatch(s.ours, s.matchup_score)) {
+        console.warn(`${MODE} week ${s.week} team ${s.team_espn_id ?? s.team_id}: starter sum ${s.ours} vs matchup score ${s.matchup_score} would STOP a write run`);
+      }
+    }
+    for (const z of result.zeroStatStarters) {
+      console.warn(`${MODE} week ${z.week}: starter ${z.player_name ?? z.player_id} has no stat lines; scores 0 on a write run`);
+    }
+    for (const p of result.unknownPositions) {
+      console.warn(`${MODE} player ${p.player_name ?? p.player_id} has UNKNOWN/missing position, would STOP a write run`);
+    }
+  }
+  return NO_WRITE ? result.rows.length : result.rowsWritten;
+}
+
 async function syncDraftPicks(seasonId, year, teamIdByExternal) {
   const league = await espn(year, ["mDraftDetail"], false);
   await archive(year, "draft-detail", league);
@@ -596,7 +644,7 @@ async function syncDraftPicks(seasonId, year, teamIdByExternal) {
   if (idErr) throw idErr;
   const playerByExternal = new Map((existingIds ?? []).map((r) => [r.external_id, r.player_id]));
 
-  const missingIds = externalPlayerIds.filter((id) => !playerByExternal.has(id));
+  const missingIds = externalPlayerIds.filter((p) => !playerByExternal.has(p));
   if (missingIds.length > 0) {
     // No roster entries to describe these players: keep the "Unknown"
     // placeholder name the draft pages expect. UUIDs are generated
@@ -959,11 +1007,32 @@ async function main() {
     // year flips (data-write-safety R-01).
     const { data: seasonRows, error: seasonErr } = await supabase
       .from("seasons")
-      .select("id, year, is_locked, regular_weeks, playoff_teams, playoff_matchup_period_length");
+      .select("id, year, is_locked, lock_pending_at, regular_weeks, playoff_teams, playoff_matchup_period_length");
     if (seasonErr) throw seasonErr;
     const season = pickSyncSeason(seasonRows ?? []);
     seasonId = season.id;
     year = season.year;
+
+    // Hand the picked season to sync.yml's post-sync lock check (P4a):
+    // the year comes from data, never the clock (R-01), so the workflow
+    // reads SYNC_SEASON instead of guessing the calendar year.
+    if (process.env.GITHUB_ENV) {
+      await appendFile(process.env.GITHUB_ENV, `SYNC_SEASON=${year}\n`);
+    }
+
+    // P4a (owner decision Q4): a season whose lock is pending owner
+    // approval is read-only to the sync — skip every write step and
+    // exit cleanly. Nothing here (including the sync_runs row) is
+    // written; the row would only re-run once the owner either confirms
+    // the lock (is_locked → pickSyncSeason stops selecting it) or
+    // clears lock_pending_at for a correction.
+    if (season.lock_pending_at != null) {
+      console.log(
+        `Season ${year} has lock_pending_at=${season.lock_pending_at} — ` +
+          "awaiting owner lock approval; skipping all write steps (read-only run).",
+      );
+      return;
+    }
 
     const settings = unwrapHistory(await espn(year, ["mSettings"], false));
     if (settings?.seasonId !== year) {
@@ -1022,10 +1091,15 @@ async function main() {
       ? Array.from({ length: currentWeek }, (_, i) => i + 1)
       : weeks;
 
+    const statWeeks = BACKFILL_STATS
+      ? Array.from({ length: currentWeek }, (_, i) => i + 1)
+      : weeks;
+
     const remainingSteps = [
       ["draft", () => syncDraftPicks(seasonId, year, teamIdByExternal)],
       ["rosters", () => syncRosters(seasonId, year, weeks, teamIdByExternal)],
-      ["stats", () => syncStatLines(seasonId, year, weeks)],
+      ["stats", () => syncStatLines(seasonId, year, statWeeks)],
+      ["lineup_points", () => fillLineupPoints(season, statWeeks)],
       ["transactions", () => syncTransactions(seasonId, year, teamIdByExternal, transactionWeeks)],
     ];
     for (const [step, fn] of remainingSteps) {

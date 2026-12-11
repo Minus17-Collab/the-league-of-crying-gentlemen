@@ -11,9 +11,10 @@
  * produces two `TeamWeekResult`s, one per side).
  *
  * Only games that should ever count toward the record category being
- * computed are represented here at all -- season exclusions (see
- * PERMANENTLY_EXCLUDED_SEASON_YEARS / the completed-vs-weekly-eligible
- * season split in scripts/compute-records.mjs) and both consolation
+ * computed are represented here at all -- season exclusions (the
+ * `seasons.exclude_from_alltime` flag -- set for 2023, owner decision
+ * 2026-12-08 -- and the completed-vs-weekly-eligible season split in
+ * scripts/compute-records.mjs) and both consolation
  * brackets (`playoff_bracket` in `winners_consolation` /
  * `losers_consolation`) are filtered out before this list is built,
  * never inside these functions. That keeps every function below a
