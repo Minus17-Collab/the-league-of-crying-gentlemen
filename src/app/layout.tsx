@@ -76,8 +76,8 @@ const NAV_LINKS = [
   { href: "/history", label: "History" },
   { href: "/h2h", label: "H2H" },
   { href: "/managers", label: "Managers" },
-  { href: "/draft", label: "Draft" },
   { href: "/hall-of-fame", label: "Hall of Fame" },
+  { href: "/draft", label: "Draft" },
 ];
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
