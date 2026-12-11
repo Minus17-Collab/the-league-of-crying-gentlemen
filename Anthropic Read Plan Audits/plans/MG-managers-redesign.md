@@ -134,6 +134,16 @@ MobileNav.tsx, layout.tsx, globals.css (unless a token is truly missing; if so, 
 
 ## MG2: manager detail page (one session, after MG1 is merged)
 
+### Owner feedback from MG1 (2026-12-11), apply in MG2
+- MG1 is merged as PR 36. Base MG2 on the latest origin/main, which already has src/lib/managers/summary.ts
+  (isWinnersBracketWin, pickFavorites, careerTotals, ordinal, formatRecord) and `favoritePlayers`.
+- Cards on this page (StatCards and the Owns/Nemesis cards) use the face-off red-to-black gradient:
+  `bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800`, not flat `bg-charcoal-700`.
+  The hero keeps the hero panel classes, which already use that gradient.
+- A lone last card in a row is CENTERED, never left-aligned. Use `flex flex-wrap justify-center gap-4`
+  with fixed card widths (as on the MG1 list page) instead of a CSS grid wherever a row can be
+  partly full: the Career Summary StatCards and the Owns/Nemesis cards.
+
 ### Files
 Edit: src/app/managers/[franchiseId]/page.tsx, src/lib/managers/summary.ts (+ test),
 src/components/SeasonTrendSparkline.tsx (single-season case only), e2e/managers.spec.ts.
