@@ -47,7 +47,7 @@ function ManagerCard({
     <Link
       href={`/managers/${manager.franchiseId}`}
       data-testid="manager-card"
-      className={`group flex flex-col gap-4 rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-5 shadow-lg shadow-black/20 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-lg hover:shadow-black/30 ${
+      className={`group flex w-full flex-col gap-4 rounded-xl sm:w-[calc(50%-0.5rem)] lg:w-[calc(33.333%-0.667rem)] border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-5 shadow-lg shadow-black/20 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-lg hover:shadow-black/30 ${
         retired ? "opacity-80 hover:opacity-100" : ""
       }`}
     >
@@ -91,7 +91,7 @@ function ManagerGrid({
   retired?: boolean;
 }) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="flex flex-wrap justify-center gap-4">
       {managers.map((manager) => (
         <ManagerCard key={manager.franchiseId} manager={manager} accolades={accolades} retired={retired} />
       ))}
