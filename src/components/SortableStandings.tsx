@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { ScrollTable } from "@/components/ScrollTable";
 import type { TeamSeasonRecord } from "@/lib/data/league";
 
 type SortKey = "finalRank" | "name" | "managerName" | "record" | "pointsFor" | "pointsAgainst" | "playoffSeed";
@@ -17,10 +18,25 @@ interface Props {
   playoffTeamIds?: string[];
 }
 
-const MEDAL: Record<number, { icon: string; label: string; row: string }> = {
-  1: { icon: "🏆", label: "Champion", row: "bg-gold-500/12 shadow-[inset_3px_0_0_var(--color-gold-400)]" },
-  2: { icon: "🥈", label: "Runner-up", row: "shadow-[inset_3px_0_0_var(--color-silver)]" },
-  3: { icon: "🥉", label: "Third place", row: "shadow-[inset_3px_0_0_var(--color-bronze)]" },
+const MEDAL: Record<number, { icon: string; label: string; row: string; stickyCell: string }> = {
+  1: {
+    icon: "🏆",
+    label: "Champion",
+    row: "bg-gold-500/12 shadow-[inset_3px_0_0_var(--color-gold-400)]",
+    stickyCell: "bg-[color-mix(in_srgb,var(--color-gold-500)_12%,var(--color-charcoal-700))]",
+  },
+  2: {
+    icon: "🥈",
+    label: "Runner-up",
+    row: "shadow-[inset_3px_0_0_var(--color-silver)]",
+    stickyCell: "bg-charcoal-700",
+  },
+  3: {
+    icon: "🥉",
+    label: "Third place",
+    row: "shadow-[inset_3px_0_0_var(--color-bronze)]",
+    stickyCell: "bg-charcoal-700",
+  },
 };
 
 function winPct(w: number, l: number, t: number): number {
@@ -82,12 +98,12 @@ export function SortableStandings({ standings, isFinal = false, playoffTeamIds }
 
   const maxPointsFor = Math.max(...standings.map((t) => t.pointsFor));
 
-  function header(key: SortKey, label: string, numeric = false) {
+  function header(key: SortKey, label: string, numeric = false, stickyCol = false) {
     const active = sort.key === key;
     return (
       <th
         scope="col"
-        className="px-4 py-3"
+        className={`px-4 py-3${stickyCol ? " sticky -left-6 z-10 bg-charcoal-600 md:static md:bg-transparent" : ""}`}
         aria-sort={active ? (sort.asc ? "ascending" : "descending") : undefined}
       >
         <button
@@ -103,13 +119,13 @@ export function SortableStandings({ standings, isFinal = false, playoffTeamIds }
   }
 
   return (
-    <div className="-mx-6 max-w-[calc(100%+3rem)] overflow-x-auto px-6">
-      <table className="w-full min-w-[44rem] border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+    <ScrollTable fade fadeFromClassName="from-charcoal-800" wrapperClassName="-mx-6" className="max-w-full px-6">
+      <table className="w-full min-w-[44rem] border-collapse overflow-clip rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
       <caption className="sr-only">Season standings</caption>
       <thead>
         <tr className="border-b border-gold-500/30 bg-charcoal-600 text-left">
           {header("finalRank", "Rank")}
-          {header("name", "Team")}
+          {header("name", "Team", false, true)}
           {header("managerName", "Manager")}
           {header("record", "Record", true)}
           {header("pointsFor", "Points For", true)}
@@ -123,9 +139,12 @@ export function SortableStandings({ standings, isFinal = false, playoffTeamIds }
           return (
             <tr
               key={team.teamId}
-              className={`border-b border-charcoal-600 transition-colors last:border-0 hover:bg-charcoal-600/50 ${medal?.row ?? ""}`}
+              className={`group border-b border-charcoal-600 transition-colors last:border-0 hover:bg-charcoal-600/50 ${medal?.row ?? ""}`}
             >
-              <th scope="row" className="px-4 py-3 text-left font-medium tabular-nums">
+              <th
+                scope="row"
+                className="px-4 py-3 text-left font-medium tabular-nums"
+              >
                 <span className="inline-flex items-center gap-2">
                   <span className={team.finalRank === 1 && isFinal ? "text-gold-300" : ""}>
                     {rankOf(team) ?? "—"}
@@ -137,7 +156,11 @@ export function SortableStandings({ standings, isFinal = false, playoffTeamIds }
                   )}
                 </span>
               </th>
-              <td className={`px-4 py-3 ${medal ? "font-semibold text-ivory" : ""}`}>{team.name.trim()}</td>
+              <td
+                className={`sticky -left-6 z-10 px-4 py-3 transition-colors group-hover:bg-[color-mix(in_srgb,var(--color-charcoal-600)_50%,var(--color-charcoal-700))] ${medal?.stickyCell ?? "bg-charcoal-700"} ${medal ? "font-semibold text-ivory" : ""} md:static md:bg-transparent md:group-hover:bg-transparent`}
+              >
+                {team.name.trim()}
+              </td>
               <td className="px-4 py-3">
                 <Link
                   href={`/managers/${team.franchiseId}`}
@@ -174,6 +197,6 @@ export function SortableStandings({ standings, isFinal = false, playoffTeamIds }
         })}
       </tbody>
     </table>
-    </div>
+    </ScrollTable>
   );
 }
