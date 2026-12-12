@@ -10,10 +10,12 @@ import {
   getManagers,
   getLeagueAveragePointsForBySeason,
   type ManagerDraftPick,
+  type ManagerRivalry,
 } from "@/lib/data/league";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 import { AccoladeBadges } from "@/components/AccoladeBadges";
 import { countsFor, getAccolades } from "@/lib/data/accolades";
+import { formatRecord, ordinal, rivalryHighlights } from "@/lib/managers/summary";
 
 export async function generateStaticParams() {
   const managers = await getManagers();
@@ -80,13 +82,18 @@ export default async function ManagerDetailPage({
   params: Promise<{ franchiseId: string }>;
 }) {
   const { franchiseId } = await params;
-  const [manager, accolades] = await Promise.all([getManagerDetail(franchiseId), getAccolades()]);
+  const [manager, accolades, managers] = await Promise.all([
+    getManagerDetail(franchiseId),
+    getAccolades(),
+    getManagers(),
+  ]);
 
   if (!manager || manager.seasonsActive.length === 0) {
     notFound();
   }
 
   const { careerRecord } = manager;
+  const accoladeCounts = countsFor(accolades, manager.franchiseId);
   const leagueAverages = await getLeagueAveragePointsForBySeason(
     manager.seasonTrend.map((p) => p.year),
   );
@@ -95,61 +102,93 @@ export default async function ManagerDetailPage({
       ? [...leagueAverages.values()].reduce((a, b) => a + b, 0) / leagueAverages.size
       : null;
 
+  const nav = [...managers].sort((a, b) => a.name.localeCompare(b.name));
+  const navIndex = nav.findIndex((m) => m.franchiseId === franchiseId);
+  const prevManager = navIndex >= 0 ? nav[(navIndex - 1 + nav.length) % nav.length] : undefined;
+  const nextManager = navIndex >= 0 ? nav[(navIndex + 1) % nav.length] : undefined;
+
+  const firstSeason = manager.seasonsActive[0];
+  const lastSeason = manager.seasonsActive[manager.seasonsActive.length - 1];
+  const { owns, nemesis } = rivalryHighlights(manager.rivalries);
+
   return (
     <div className="flex flex-col gap-8">
-      <div className="flex items-center justify-between">
-        <Link href="/managers" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
-          All managers
-        </Link>
-      </div>
-
-      {/* Banner */}
-      <div className="flex flex-col gap-2 rounded-lg border-2 border-gold-500 bg-charcoal-700 p-6">
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Hero */}
+      <section className="rounded-2xl border-2 border-gold-400/60 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 shadow-xl shadow-black/30">
+        <div className="flex items-center justify-between gap-2 border-b border-gold-500/20 px-6 py-3">
+          <Link href="/managers" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center">
+            All managers
+          </Link>
+          <div className="flex items-center gap-4">
+            {prevManager && (
+              <Link
+                data-testid="manager-prev"
+                aria-label={`Previous manager: ${prevManager.name}`}
+                href={`/managers/${prevManager.franchiseId}`}
+                className="capitalize text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center"
+              >
+                <span className="max-md:hidden">← {prevManager.name}</span>
+                <span className="md:hidden">← Prev</span>
+              </Link>
+            )}
+            {nextManager && (
+              <Link
+                data-testid="manager-next"
+                aria-label={`Next manager: ${nextManager.name}`}
+                href={`/managers/${nextManager.franchiseId}`}
+                className="capitalize text-sm text-gold-400 underline underline-offset-2 hover:text-amber max-md:inline-flex max-md:min-h-10 max-md:items-center"
+              >
+                <span className="max-md:hidden">{nextManager.name} →</span>
+                <span className="md:hidden">Next →</span>
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col items-center gap-4 p-6 text-center md:flex-row md:items-start md:gap-8 md:text-left">
           <ManagerPhoto
             src={managerPhotoSrc(manager.name)}
             alt={manager.name}
             initials={managerInitials(manager.name)}
           />
-          <h1 className="min-w-0 font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
-          {manager.status === "active" ? (
-            <span className="rounded-full bg-gold-100 px-2.5 py-0.5 text-xs font-medium text-gold-800">
-              Active
-            </span>
-          ) : (
-            <span className="rounded-full bg-charcoal-600 px-2.5 py-0.5 text-xs font-medium text-ivory/60">
-              Left after {manager.retiredAfterSeason}
-            </span>
-          )}
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <p className="text-[11px] uppercase tracking-widest text-gold-400">
+              {manager.status === "active"
+                ? `Active · since ${firstSeason}`
+                : firstSeason === lastSeason
+                  ? `Retired · ${firstSeason}`
+                  : `Retired · ${firstSeason}–${lastSeason}`}
+            </p>
+            <h1 className="min-w-0 font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
+            <div className="[&_.accolade-badges]:justify-center md:[&_.accolade-badges]:justify-start">
+              <AccoladeBadges counts={accoladeCounts} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <HeroStat label="Record" value={formatRecord(careerRecord)} />
+              <HeroStat label="Titles" value={String(manager.championships)} />
+              {/* From the winners bracket (same count as the Playoff Trips accolade).
+                  manager.playoffAppearances counts any ESPN playoff seed, and ESPN
+                  seeds every team, including those that missed the playoffs. */}
+              <HeroStat label="Playoff Trips" value={String(accoladeCounts.playoffs)} />
+              <HeroStat
+                label="Best Finish"
+                value={manager.bestFinish == null ? "—" : ordinal(manager.bestFinish)}
+              />
+            </div>
+            <p className="text-sm text-ivory/60">
+              Seasons active: {manager.seasonsActive.join(", ")}
+            </p>
+          </div>
         </div>
-        <p className="text-sm text-ivory/75">
-          Seasons active: {manager.seasonsActive.join(", ")}
-        </p>
-        <div className="flex justify-start [&_.accolade-badges]:justify-start">
-          <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} />
-        </div>
-      </div>
+      </section>
 
       {/* Career summary */}
       <section className="flex flex-col gap-4">
         <h2 className="font-subheading text-lg tracking-wide text-gold-400">Career Summary</h2>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <StatCard
-            label="Career Record"
-            value={`${careerRecord.wins}-${careerRecord.losses}${careerRecord.ties ? `-${careerRecord.ties}` : ""}`}
-          />
+        <div className="flex flex-wrap justify-center gap-4">
           <StatCard label="Avg. Final Rank" value={fmt(manager.averageFinalRank, 1)} />
           <StatCard
-            label="Best / Worst Finish"
-            value={`${manager.bestFinish ?? "—"} / ${manager.worstFinish ?? "—"}`}
-          />
-          <StatCard label="Championships" value={String(manager.championships)} />
-          {/* From the winners bracket (same count as the Playoff Trips accolade).
-              manager.playoffAppearances counts any ESPN playoff seed, and ESPN
-              seeds every team, including those that missed the playoffs. */}
-          <StatCard
-            label="Playoff Appearances"
-            value={String(countsFor(accolades, manager.franchiseId).playoffs)}
+            label="Worst Finish"
+            value={manager.worstFinish == null ? "—" : ordinal(manager.worstFinish)}
           />
           <StatCard label="Playoff Wins" value={String(manager.playoffWins)} />
           <StatCard label="Players Rostered" value={String(manager.uniquePlayersRostered)} />
@@ -173,7 +212,7 @@ export default async function ManagerDetailPage({
 
       {/* Season trend */}
       {manager.seasonTrend.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section data-testid="season-trend" className="flex flex-col gap-3">
           <h2 className="font-subheading text-lg tracking-wide text-gold-400">Season Trend</h2>
           <SeasonTrendSparkline points={manager.seasonTrend} leagueAverage={overallLeagueAverage} />
         </section>
@@ -213,7 +252,10 @@ export default async function ManagerDetailPage({
 
       {/* Best draft picks */}
       <section className="flex flex-col gap-3">
-        <h2 className="font-subheading text-lg tracking-wide text-gold-400">Best Draft Picks</h2>
+        <div className="flex flex-col gap-1">
+          <p className="text-[11px] uppercase tracking-widest text-gold-400">Hall of glory</p>
+          <h2 className="font-subheading text-lg tracking-wide text-gold-400">Draft day steals</h2>
+        </div>
         <Disclosure summary="How Regrade and Draft Night Grade are calculated">
           <p>
             Regrade (VOE) compares each pick&apos;s actual season points to the expected value for
@@ -233,7 +275,10 @@ export default async function ManagerDetailPage({
 
       {/* Worst draft picks */}
       <section className="flex flex-col gap-3">
-        <h2 className="font-subheading text-lg tracking-wide text-gold-400">Worst Draft Picks</h2>
+        <div className="flex flex-col gap-1">
+          <p className="text-[11px] uppercase tracking-widest text-gold-400">Hall of shame</p>
+          <h2 className="font-subheading text-lg tracking-wide text-gold-400">Draft day regrets</h2>
+        </div>
         {manager.worstDraftPicks.length === 0 ? (
           <p className="text-sm text-ivory">No graded draft picks available yet.</p>
         ) : (
@@ -251,6 +296,12 @@ export default async function ManagerDetailPage({
           </Link>
           .
         </p>
+        {(owns !== null || nemesis !== null) && (
+          <div className="flex flex-wrap justify-center gap-4">
+            {owns !== null && <RivalryCard label="Owns" r={owns} />}
+            {nemesis !== null && <RivalryCard label="Nemesis" r={nemesis} />}
+          </div>
+        )}
         {manager.rivalries.length === 0 ? (
           <p className="text-sm text-ivory">No regular-season matchups recorded yet.</p>
         ) : (
@@ -307,11 +358,40 @@ function favoriteSub(
   }`;
 }
 
+function HeroStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div data-testid="hero-stat">
+      <div className="text-[11px] uppercase tracking-widest text-gold-400">{label}</div>
+      <div className="text-2xl font-semibold tabular-nums text-ivory">{value}</div>
+    </div>
+  );
+}
+
+function RivalryCard({ label, r }: { label: string; r: ManagerRivalry }) {
+  return (
+    <Link
+      href="/h2h"
+      data-testid="rivalry-highlight"
+      className="group w-full sm:w-[calc(50%-0.5rem)] rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-4 shadow-lg shadow-black/20 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-black/30"
+    >
+      <div className="text-[11px] uppercase tracking-widest text-gold-400">{label}</div>
+      <div className="font-subheading text-lg capitalize text-ivory">{r.opponentName}</div>
+      <div className="text-sm tabular-nums text-ivory/60">
+        {formatRecord(r)} · {r.games} meetings
+      </div>
+      <div className="text-xs text-ivory/40 group-hover:text-gold-300">See the H2H page →</div>
+    </Link>
+  );
+}
+
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="min-w-0 rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
-      <div className="text-xs text-ivory/75">{label}</div>
-      <div className="text-xl font-semibold tracking-tight text-gold-300">{value}</div>
+    <div
+      data-testid="stat-card"
+      className="min-w-0 w-[calc(50%-0.5rem)] sm:w-[calc(33.333%-0.667rem)] rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-4 shadow-lg shadow-black/20"
+    >
+      <div className="text-[11px] uppercase tracking-widest text-gold-400">{label}</div>
+      <div className="break-words text-xl font-semibold tabular-nums text-ivory">{value}</div>
       {sub && <div className="text-xs text-ivory/60">{sub}</div>}
     </div>
   );

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { careerTotals, isWinnersBracketWin, ordinal, pickFavorites } from "./summary";
+import {
+  careerTotals,
+  isWinnersBracketWin,
+  ordinal,
+  pickFavorites,
+  rivalryHighlights,
+} from "./summary";
 
 describe("isWinnersBracketWin", () => {
   const us = new Set(["t1"]);
@@ -74,5 +80,85 @@ describe("ordinal", () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal)).toEqual([
       "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd",
     ]);
+  });
+});
+
+describe("rivalryHighlights", () => {
+  const r = (name: string, wins: number, losses: number, ties = 0) => ({
+    opponentFranchiseId: `id-${name}`,
+    opponentName: name,
+    wins,
+    losses,
+    ties,
+    games: wins + losses + ties,
+  });
+
+  it("returns null owns and nemesis for an empty list", () => {
+    expect(rivalryHighlights([])).toEqual({ owns: null, nemesis: null });
+  });
+
+  it("returns nulls when nobody reaches minGames", () => {
+    expect(rivalryHighlights([r("alpha", 2, 0), r("beta", 0, 2)])).toEqual({
+      owns: null,
+      nemesis: null,
+    });
+  });
+
+  it("ignores an unbeaten opponent below minGames", () => {
+    // "padded" is 2-0 but only 2 games; "steady" 1-2 (.333) beats "winless" 0-3 (0)
+    const out = rivalryHighlights([r("padded", 2, 0), r("steady", 1, 2), r("winless", 0, 3)]);
+    expect(out.owns?.opponentName).toBe("steady");
+    expect(out.nemesis?.opponentName).toBe("winless");
+  });
+
+  it("honors a custom minGames", () => {
+    const short = r("short", 2, 0);
+    expect(rivalryHighlights([short], 2).owns).toBe(short);
+  });
+
+  it("sets owns and leaves nemesis null when one opponent qualifies", () => {
+    const only = r("solo", 2, 1);
+    const out = rivalryHighlights([only, r("brief", 2, 0)]);
+    expect(out.owns).toBe(only);
+    expect(out.nemesis).toBeNull();
+  });
+
+  it("picks best and worst among two qualifiers", () => {
+    const out = rivalryHighlights([r("victim", 4, 1), r("tormentor", 0, 5)]);
+    expect(out.owns?.opponentName).toBe("victim");
+    expect(out.nemesis?.opponentName).toBe("tormentor");
+  });
+
+  it("counts a tie as half a win", () => {
+    // "drawn" 1-1-1 is .500, above "losing" 1-2 (.333) and below "winning" 2-1 (.667)
+    const out = rivalryHighlights([r("drawn", 1, 1, 1), r("losing", 1, 2), r("winning", 2, 1)]);
+    expect(out.owns?.opponentName).toBe("winning");
+    expect(out.nemesis?.opponentName).toBe("losing");
+  });
+
+  it("breaks a win-% tie by more games, then by name", () => {
+    // owns: "more" and "fewer" both .500 — more games wins;
+    // nemesis: "zed" and "amy" both 0 — same games, name asc picks "amy"
+    const out = rivalryHighlights([
+      r("fewer", 2, 2),
+      r("more", 3, 3),
+      r("zed", 0, 3),
+      r("amy", 0, 3),
+    ]);
+    expect(out.owns?.opponentName).toBe("more");
+    expect(out.nemesis?.opponentName).toBe("amy");
+  });
+
+  it("breaks a worst-record tie by more games, then by name", () => {
+    // nemesis: "many" 2-4 and "few" 1-2 both .333 — more games wins;
+    // owns: "zoe" and "amy" both 1.000, same games — name asc picks "amy"
+    const out = rivalryHighlights([
+      r("zoe", 3, 0),
+      r("amy", 3, 0),
+      r("many", 2, 4),
+      r("few", 1, 2),
+    ]);
+    expect(out.owns?.opponentName).toBe("amy");
+    expect(out.nemesis?.opponentName).toBe("many");
   });
 });

@@ -16,6 +16,41 @@ export function SeasonTrendSparkline({
 }) {
   if (points.length === 0) return null;
 
+  const accessibleTable = (
+    <table className="sr-only">
+      <caption>Season-by-season point totals</caption>
+      <thead>
+        <tr>
+          <th scope="col">Season</th>
+          <th scope="col">Points For</th>
+          <th scope="col">Final Rank</th>
+        </tr>
+      </thead>
+      <tbody>
+        {points.map((p) => (
+          <tr key={p.year}>
+            <th scope="row">{p.year}</th>
+            <td>{p.pointsFor.toFixed(1)}</td>
+            <td>{p.finalRank ?? "—"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  if (points.length < 2) {
+    const season = points[0];
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-ivory/75">
+          {season.year}: {season.pointsFor.toFixed(1)} points
+          {leagueAverage != null ? ` (league average ${leagueAverage.toFixed(1)})` : ""}
+        </p>
+        {accessibleTable}
+      </div>
+    );
+  }
+
   const width = 320;
   const height = 120;
   const padding = 8;
@@ -83,25 +118,7 @@ export function SeasonTrendSparkline({
           Dashed line: league-average season points ({leagueAverage.toFixed(1)}).
         </p>
       )}
-      <table className="sr-only">
-        <caption>Season-by-season point totals</caption>
-        <thead>
-          <tr>
-            <th scope="col">Season</th>
-            <th scope="col">Points For</th>
-            <th scope="col">Final Rank</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((p) => (
-            <tr key={p.year}>
-              <th scope="row">{p.year}</th>
-              <td>{p.pointsFor.toFixed(1)}</td>
-              <td>{p.finalRank ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {accessibleTable}
     </div>
   );
 }
