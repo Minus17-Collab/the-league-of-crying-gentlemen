@@ -121,9 +121,13 @@ browser.
 
 **3.5.2 Draft grading**
 Draft Night Grade (curved, ADP-based reach value) computed at ingest time;
-End-of-Season Regrade (uncurved, VOE against a pooled pick-slot decay
-curve) computed once a season is `is_locked`. Both write to
-`draft_pick_grades`.
+End-of-Season Regrade (v2, 2026-12: VOE against a per-position draft-slot
+curve — QB1 vs other QB1s — with season points scaled to each season's
+scoring level; the letter grade is a percentile of VOE within the same
+position and season)
+computed once a season is `is_locked`. Both write to `draft_pick_grades`.
+The 2023-2025 rows were rewritten to v2 on 2026-12-12 (owner-approved,
+plan D1; one locked-write-bypass transaction, VOE/expected/grade/rank only).
 - Status: done for the 3 locked seasons (2023-2025). Pure logic in
   `src/lib/grading/draftGrades.ts` (+ `draftGrades.test.ts`), run via
   `scripts/fetch-historical-adp.mjs` (pulls PPR ADP from Fantasy Football
