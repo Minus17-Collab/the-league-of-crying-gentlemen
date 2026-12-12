@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeDraftNightGrade,
   computeRegrade,
+  computeRegradeByPool,
   poolAdjacentViolatorsNonIncreasing,
 } from "./draftGrades";
 import type { GradablePick } from "./types";
@@ -317,6 +318,24 @@ describe("computeRegrade", () => {
     expect(b?.voe).toBeNull();
   });
 
+  it("gives a seasonPoints-0 pick the full negative VOE for its slot", () => {
+    // D1b (owner decision 2026-12-12): a drafted player never on a
+    // league roster is graded on real season points — 0 is a real
+    // score, so voe = 0 - expected, not null.
+    const picks = [
+      pick({ draftPickId: "c1", seasonId: "c1", overallPick: 1, position: "QB", seasonPoints: 150 }),
+      pick({ draftPickId: "c2", seasonId: "c2", overallPick: 1, position: "QB", seasonPoints: 150 }),
+      pick({ draftPickId: "t", seasonId: "t", overallPick: 1, position: "QB", seasonPoints: 0 }),
+    ];
+    const t = computeRegrade(picks).find((r) => r.draftPickId === "t");
+    expect(t?.expectedPoints).not.toBeNull();
+    expect(t?.expectedPoints ?? 0).toBeGreaterThan(0);
+    expect(t?.voe).toBeCloseTo(-(t?.expectedPoints ?? 0), 10);
+    // Graded, not skipped: a 0-scoring pick is a full bust for its slot.
+    expect(t?.regradeGrade).not.toBeNull();
+    expect(t?.regradeRank).not.toBeNull();
+  });
+
   it("counts a null-points pick toward its position slot (next QB is still QB2)", () => {
     // Curve seasons at scale 1: expected(QB,1) = 150, expected(QB,2)
     // pools the two 50s with t's own QB2 -> 200/3. t's first QB has no
@@ -411,6 +430,76 @@ describe("computeRegrade", () => {
       pick({ draftPickId: "b", overallPick: 2, seasonPoints: 90 }),
     ];
     expect(computeRegrade(picks)).toEqual(computeRegrade(picks));
+  });
+});
+
+describe("computeRegradeByPool", () => {
+  // D1b part 2: seasons flagged `exclude_from_alltime` (2023 — different
+  // scoring, "not counted against anything") never feed the expected
+  // curve of counted seasons and are each graded against themselves.
+  const countedPicks = (): GradablePick[] => [
+    pick({ draftPickId: "y24q1", seasonId: "y2024", overallPick: 1, position: "QB", seasonPoints: 180 }),
+    pick({ draftPickId: "y24q2", seasonId: "y2024", overallPick: 5, position: "QB", seasonPoints: 90 }),
+    pick({ draftPickId: "y24rb", seasonId: "y2024", overallPick: 2, position: "RB", seasonPoints: 140 }),
+    pick({ draftPickId: "y25q1", seasonId: "y2025", overallPick: 1, position: "QB", seasonPoints: 160 }),
+    pick({ draftPickId: "y25q2", seasonId: "y2025", overallPick: 4, position: "QB", seasonPoints: 100 }),
+    pick({ draftPickId: "y25rb", seasonId: "y2025", overallPick: 3, position: "RB", seasonPoints: 120 }),
+  ];
+  const archivePicks = (multiplier = 1, seasonId = "a2023"): GradablePick[] => [
+    pick({ draftPickId: `${seasonId}q1`, seasonId, overallPick: 1, position: "QB", seasonPoints: 300 * multiplier }),
+    pick({ draftPickId: `${seasonId}q2`, seasonId, overallPick: 2, position: "QB", seasonPoints: 150 * multiplier }),
+    pick({ draftPickId: `${seasonId}rb`, seasonId, overallPick: 3, position: "RB", seasonPoints: 240 * multiplier }),
+  ];
+
+  it("equals computeRegrade(all) when no season is archived", () => {
+    const picks = [...countedPicks(), ...archivePicks()];
+    expect(computeRegradeByPool(picks, new Set())).toEqual(computeRegrade(picks));
+  });
+
+  it("keeps every counted season's result identical when archive picks are added or changed", () => {
+    // 2023's different scoring would pull the pooled curve anywhere if
+    // it leaked in; counted (2024/2025) picks' expectedPoints, voe,
+    // grade and rank must not move.
+    const counted = countedPicks();
+    const baselineById = new Map(
+      computeRegradeByPool(counted, new Set()).map((r) => [r.draftPickId, r]),
+    );
+    for (const arch of [archivePicks(), archivePicks(10), archivePicks(0.01)]) {
+      const pooledById = new Map(
+        computeRegradeByPool([...counted, ...arch], new Set(["a2023"])).map((r) => [
+          r.draftPickId,
+          r,
+        ]),
+      );
+      for (const [id, result] of baselineById) {
+        expect(pooledById.get(id), id).toEqual(result);
+      }
+    }
+  });
+
+  it("grades each archive season alone, against its own picks only", () => {
+    const archA = archivePicks();
+    const archB = archivePicks(3, "a2020");
+    const counted = countedPicks();
+    const pooled = computeRegradeByPool(
+      [...counted, ...archA, ...archB],
+      new Set(["a2023", "a2020"]),
+    );
+    const pooledById = new Map(pooled.map((r) => [r.draftPickId, r]));
+    for (const seasonPicks of [archA, archB]) {
+      for (const r of computeRegrade(seasonPicks)) {
+        expect(pooledById.get(r.draftPickId), r.draftPickId).toEqual(r);
+      }
+    }
+    // Sanity: grading the archive season pooled with counted seasons
+    // would give a different expectedPoints — the isolation matters.
+    const mixedById = new Map(
+      computeRegrade([...counted, ...archA]).map((r) => [r.draftPickId, r]),
+    );
+    expect(pooledById.get("a2023q1")?.expectedPoints).not.toBeCloseTo(
+      mixedById.get("a2023q1")?.expectedPoints ?? 0,
+      8,
+    );
   });
 });
 

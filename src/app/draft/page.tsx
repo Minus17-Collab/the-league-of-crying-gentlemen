@@ -48,7 +48,11 @@ export default async function DraftPage() {
               <strong className="text-gold-300">Regrade</strong> compares a pick&apos;s actual
               season points to the expected value for that positional draft slot (QB1, RB2, …),
               pooled from this league&apos;s own draft history and scaled to each season&apos;s
-              scoring level; letter grades curve VOE among the same position in the same season.{" "}
+              scoring level; letter grades curve VOE among the same position in the same season.
+              A drafted player who never made a league roster is graded on what he actually
+              scored that season (0 if he never played). Expected values are learned from
+              every season that counts toward all-time records; 2023, an archive season with
+              different scoring, is graded only against itself.{" "}
               <strong className="text-gold-300">Draft Night Grade</strong> is curved against
               market ADP at the time of the draft and is approximate. See the manager pages for
               per-franchise best picks. Report cards add up each manager&apos;s VOE for the
