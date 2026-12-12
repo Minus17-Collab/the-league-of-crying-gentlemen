@@ -71,6 +71,13 @@ function bandFor(value: number, bands: { min: number; grade: string }[]): string
   return bands[bands.length - 1].grade;
 }
 
+/** Letter grade for a 0-1 percentile under the shared PERCENTILE_BANDS —
+ * used for aggregates of pick percentiles (e.g. a season report card's
+ * mean), which is why it isn't part of the per-pick Regrade path. */
+export function letterForPercentile(p: number): string {
+  return bandFor(p, PERCENTILE_BANDS);
+}
+
 /** Proper PAVA over ordered entries, non-increasing target. `round`
  * carries whatever axis the caller sorts on (draft round, positional
  * slot) — only `value` and `weight` are used. */
@@ -352,7 +359,7 @@ function percentileRank(sorted: number[], value: number): number {
  * largest to 1, so even a small pool (e.g. ~10 kickers in a season)
  * reaches both F and A+. Ties share their average rank. `sorted` must
  * already be ascending. */
-function endpointPercentile(sorted: number[], value: number): number {
+export function endpointPercentile(sorted: number[], value: number): number {
   if (sorted.length <= 1) return 0.5;
   let below = 0;
   let equal = 0;

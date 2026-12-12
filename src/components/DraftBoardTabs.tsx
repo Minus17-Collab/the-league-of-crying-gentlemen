@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, type ReactNode } from "react";
 import Link from "next/link";
 import { ScrollTable } from "@/components/ScrollTable";
 import type { DraftBoardPick } from "@/lib/data/league";
@@ -8,6 +8,8 @@ import type { DraftBoardPick } from "@/lib/data/league";
 interface Props {
   picks: DraftBoardPick[];
   years: number[];
+  /** Server-rendered per-year highlight blocks, selected by year. */
+  highlightsByYear: Record<number, ReactNode>;
 }
 
 function fmt(n: number | null, digits = 1): string {
@@ -15,6 +17,9 @@ function fmt(n: number | null, digits = 1): string {
 }
 
 type DraftView = "round" | "team" | "grade";
+
+const GRADIENT_CARD =
+  "rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-5 shadow-lg shadow-black/20";
 
 function gradeClass(grade: string | null): string {
   if (!grade) return "text-ivory";
@@ -27,7 +32,7 @@ function gradeClass(grade: string | null): string {
   return "text-ivory";
 }
 
-export function DraftBoardTabs({ picks, years }: Props) {
+export function DraftBoardTabs({ picks, years, highlightsByYear }: Props) {
   const [selectedYear, setSelectedYear] = useState(years[0]);
   const [view, setView] = useState<DraftView>("round");
   const yearPicks = picks.filter((p) => p.year === selectedYear);
@@ -105,6 +110,13 @@ export function DraftBoardTabs({ picks, years }: Props) {
         ))}
       </div>
 
+      {highlightsByYear[selectedYear]}
+
+      <div>
+        <p className="text-[11px] uppercase tracking-widest text-gold-400">Every pick</p>
+        <h2 className="font-subheading text-lg tracking-wide text-gold-400">The board</h2>
+      </div>
+
       <div className="flex gap-2" role="radiogroup" aria-label="Draft view">
         {(
           [
@@ -133,7 +145,7 @@ export function DraftBoardTabs({ picks, years }: Props) {
       ) : view === "round" ? (
         <div className="flex flex-col gap-6" role="tabpanel">
           {rounds.map((round) => (
-            <section key={round} className="rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
+            <section key={round} className={GRADIENT_CARD}>
               <h2 className="mb-3 font-subheading text-lg text-gold-400">Round {round}</h2>
               <PickTable picks={byRound[round]} />
             </section>
@@ -192,7 +204,7 @@ export function DraftBoardTabs({ picks, years }: Props) {
 
 function PickTable({ picks }: { picks: DraftBoardPick[] }) {
   return (
-    <ScrollTable fade fadeFromClassName="from-charcoal-700" wrapperClassName="-mx-4" className="max-w-full px-4">
+    <ScrollTable fade fadeFromClassName="from-charcoal-700" wrapperClassName="-mx-5" className="max-w-full px-5">
       <table className="w-full min-w-[36rem] border-collapse text-sm text-ivory">
       <caption className="sr-only">Draft picks</caption>
       <thead>
@@ -200,7 +212,7 @@ function PickTable({ picks }: { picks: DraftBoardPick[] }) {
           <th scope="col" className="py-2 pr-4 font-medium">
             Pick
           </th>
-          <th scope="col" className="sticky -left-4 z-10 bg-charcoal-700 py-2 pr-4 font-medium md:static md:bg-transparent">
+          <th scope="col" className="sticky -left-5 z-10 bg-charcoal-700 py-2 pr-4 font-medium md:static md:bg-transparent">
             Manager
           </th>
           <th scope="col" className="py-2 pr-4 font-medium">
@@ -224,7 +236,7 @@ function PickTable({ picks }: { picks: DraftBoardPick[] }) {
         {picks.map((p) => (
           <tr key={p.overallPick} className="border-b border-charcoal-600 last:border-0">
             <td className="py-2 pr-4 tabular-nums">{p.overallPick}</td>
-            <td className="sticky -left-4 z-10 bg-charcoal-700 py-2 pr-4 md:static md:bg-transparent">
+            <td className="sticky -left-5 z-10 bg-charcoal-700 py-2 pr-4 md:static md:bg-transparent">
               <Link href={`/managers/${p.franchiseId}`} className="underline underline-offset-2 hover:text-amber">
                 {p.managerName}
               </Link>
@@ -268,7 +280,7 @@ function TeamDraftSection({
   const totalPoints = picks.reduce((sum, p) => sum + (p.seasonPoints ?? 0), 0) || null;
 
   return (
-    <section className="rounded-lg border border-gold-500/30 bg-charcoal-700 p-4">
+    <section className={GRADIENT_CARD}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-subheading text-lg text-gold-400" data-tap-exempt>
           <Link href={`/managers/${franchiseId}`} className="hover:text-amber hover:underline">
