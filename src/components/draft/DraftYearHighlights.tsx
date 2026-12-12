@@ -76,7 +76,8 @@ function ReportCardView({ card, pill }: { card: ReportCard; pill: string | null 
         {card.letter}
       </span>
       <span className="text-sm text-ivory/60">
-        {card.gradedPicks} picks · best: {card.best.playerName ?? "Unknown"}
+        {signed(card.score)} pts vs expected · {card.gradedPicks} picks · best:{" "}
+        {card.best.playerName ?? "Unknown"}
       </span>
     </div>
   );

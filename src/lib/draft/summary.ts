@@ -50,44 +50,46 @@ export function stealAndBust(picks: SummaryPick[]): {
 export interface ReportCard {
   franchiseId: string;
   managerName: string;
-  /** Mean endpoint percentile (0-1) of the manager's graded picks. */
+  /** Sum of the stored voe across the manager's graded picks that season. */
   score: number;
+  /** Endpoint percentile (0-1) of `score` among the season's managers. */
+  percentile: number;
   letter: string;
   gradedPicks: number;
   best: { playerName: string | null; voe: number };
 }
 
-/** One card per manager with at least one graded pick (voe and position
- * non-null): each graded pick's endpoint percentile within its own
- * position's season pool, averaged. Sorted by score desc, ties by
- * managerName asc. */
-export function reportCards(picks: SummaryPick[]): ReportCard[] {
-  const voesByPosition = new Map<string, number[]>();
-  for (const p of picks) {
-    if (p.voe == null || p.position == null) continue;
-    const list = voesByPosition.get(p.position) ?? [];
-    list.push(p.voe);
-    voesByPosition.set(p.position, list);
-  }
-  for (const voes of voesByPosition.values()) voes.sort((a, b) => a - b);
+/** One card per manager with at least one graded pick (voe non-null;
+ * position is not required): `score` is the sum of stored voe, and
+ * `percentile`/`letter` curve the managers' totals against each other —
+ * the best draft of the season is A+, the worst F. Sorted by score desc,
+ * ties by managerName asc. */
+/** Sum of stored voe (stored to 2 decimals), rounded back to cents so
+ * float noise (0.1 + 0.2) never splits two equal totals into different
+ * percentiles or labels. */
+function totalVoe(picks: SummaryPick[]): number {
+  return Math.round(picks.reduce((sum, p) => sum + (p.voe ?? 0), 0) * 100) / 100;
+}
 
-  const byFranchise = new Map<
-    string,
-    { managerName: string; entries: { pick: SummaryPick; percentile: number }[] }
-  >();
+export function reportCards(picks: SummaryPick[]): ReportCard[] {
+  const byFranchise = new Map<string, { managerName: string; graded: SummaryPick[] }>();
   for (const p of picks) {
-    if (p.voe == null || p.position == null) continue;
-    const percentile = endpointPercentile(voesByPosition.get(p.position) ?? [p.voe], p.voe);
-    const bucket = byFranchise.get(p.franchiseId) ?? { managerName: p.managerName, entries: [] };
-    bucket.entries.push({ pick: p, percentile });
+    if (p.voe == null) continue;
+    const bucket = byFranchise.get(p.franchiseId) ?? { managerName: p.managerName, graded: [] };
+    bucket.graded.push(p);
     byFranchise.set(p.franchiseId, bucket);
   }
 
+  const scores = [...byFranchise.values()]
+    .map(({ graded }) => totalVoe(graded))
+    .sort((a, b) => a - b);
+
   const cards: ReportCard[] = [];
-  for (const [franchiseId, { managerName, entries }] of byFranchise) {
-    const score = entries.reduce((sum, e) => sum + e.percentile, 0) / entries.length;
-    let best = entries[0]?.pick;
-    for (const { pick } of entries) {
+  for (const [franchiseId, { managerName, graded }] of byFranchise) {
+    const score = totalVoe(graded);
+    const percentile = endpointPercentile(scores, score);
+    let best = graded[0];
+    for (const pick of graded) {
       const v = pick.voe ?? 0;
       const bv = best?.voe ?? 0;
       if (best == null || v > bv || (v === bv && pick.overallPick < best.overallPick)) {
@@ -98,8 +100,9 @@ export function reportCards(picks: SummaryPick[]): ReportCard[] {
       franchiseId,
       managerName,
       score,
-      letter: letterForPercentile(score),
-      gradedPicks: entries.length,
+      percentile,
+      letter: letterForPercentile(percentile),
+      gradedPicks: graded.length,
       best: { playerName: best?.playerName ?? null, voe: best?.voe ?? 0 },
     });
   }

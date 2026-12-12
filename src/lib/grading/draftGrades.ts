@@ -72,8 +72,9 @@ function bandFor(value: number, bands: { min: number; grade: string }[]): string
 }
 
 /** Letter grade for a 0-1 percentile under the shared PERCENTILE_BANDS —
- * used for aggregates of pick percentiles (e.g. a season report card's
- * mean), which is why it isn't part of the per-pick Regrade path. */
+ * used for aggregates (e.g. a season report card, curved by its total VOE
+ * among that season's managers), which is why it isn't part of the
+ * per-pick Regrade path. */
 export function letterForPercentile(p: number): string {
   return bandFor(p, PERCENTILE_BANDS);
 }

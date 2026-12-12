@@ -51,8 +51,9 @@ export default async function DraftPage() {
               scoring level; letter grades curve VOE among the same position in the same season.{" "}
               <strong className="text-gold-300">Draft Night Grade</strong> is curved against
               market ADP at the time of the draft and is approximate. See the manager pages for
-              per-franchise best picks. Report cards average each pick&apos;s VOE percentile
-              within its position and season.
+              per-franchise best picks. Report cards add up each manager&apos;s VOE for the
+              season, so early-round hits and busts count most, then curve the managers
+              against each other: the best draft of the year gets an A+, the worst an F.
             </p>
             <p className="mt-2">
               Picks with no player name were either keeper picks or have not yet been resolved to

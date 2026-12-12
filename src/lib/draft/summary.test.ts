@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { letterForPercentile } from "@/lib/grading/draftGrades";
 import {
   drafterLabel,
   reportCards,
@@ -81,7 +82,7 @@ describe("stealAndBust", () => {
 
 describe("drafterLabel", () => {
   function card(franchiseId: string, score: number): ReportCard {
-    return { franchiseId, managerName: franchiseId, score, letter: "B", gradedPicks: 1, best: { playerName: null, voe: 0 } };
+    return { franchiseId, managerName: franchiseId, score, percentile: 0.5, letter: "B", gradedPicks: 1, best: { playerName: null, voe: 0 } };
   }
 
   it("labels the top and bottom scores and shares ties", () => {
@@ -98,43 +99,79 @@ describe("drafterLabel", () => {
 });
 
 describe("reportCards", () => {
-  it("scores each manager by the mean endpoint percentile of their graded picks", () => {
-    // One RB pool, voes -10/0/10 -> endpoint percentiles 0, 0.5, 1.
+  it("scores each manager by the summed voe of their graded picks, ignoring ungraded picks", () => {
     const cards = reportCards([
       pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", voe: -10 }),
-      pick({ overallPick: 2, franchiseId: "f1", managerName: "alpha", voe: 0 }),
-      pick({ overallPick: 3, franchiseId: "f2", managerName: "bravo", voe: 10 }),
+      pick({ overallPick: 2, franchiseId: "f1", managerName: "alpha", voe: 15 }),
+      pick({ overallPick: 3, franchiseId: "f1", managerName: "alpha", voe: null }),
+      pick({ overallPick: 4, franchiseId: "f2", managerName: "bravo", voe: 10 }),
     ]);
     const alpha = cards.find((c) => c.franchiseId === "f1");
     const bravo = cards.find((c) => c.franchiseId === "f2");
-    expect(alpha?.score).toBeCloseTo(0.25, 5); // mean(0, 0.5)
-    expect(alpha?.letter).toBe("C+");
+    expect(alpha?.score).toBe(5); // -10 + 15; the null-voe pick is not counted
     expect(alpha?.gradedPicks).toBe(2);
-    expect(bravo?.score).toBe(1);
-    expect(bravo?.letter).toBe("A+");
+    expect(bravo?.score).toBe(10);
   });
 
-  it("percentiles are curved within each position, not across the class", () => {
-    // zeta's only QB (voe 5) and andy's only WR (voe 5) each sit alone in
-    // their position pool -> both score 0.5 regardless of the RB pool.
+  it("counts graded picks with no position and drops managers with no graded picks", () => {
     const cards = reportCards([
-      pick({ overallPick: 1, franchiseId: "f1", managerName: "zeta", position: "QB", voe: 5 }),
-      pick({ overallPick: 2, franchiseId: "f2", managerName: "andy", position: "WR", voe: 5 }),
-      pick({ overallPick: 3, franchiseId: "f3", managerName: "mid", position: "RB", voe: -5 }),
-      pick({ overallPick: 4, franchiseId: "f4", managerName: "top", position: "RB", voe: 5 }),
-    ]);
-    expect(cards.map((c) => c.franchiseId)).toEqual(["f4", "f2", "f1", "f3"]);
-  });
-
-  it("excludes picks missing voe or position and drops ungraded managers", () => {
-    const cards = reportCards([
-      pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", voe: 5 }),
+      pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", position: null, voe: 9 }),
       pick({ overallPick: 2, franchiseId: "f2", managerName: "bravo", voe: null }),
-      pick({ overallPick: 3, franchiseId: "f3", managerName: "charlie", position: null, voe: 9 }),
     ]);
     expect(cards).toHaveLength(1);
     expect(cards[0]?.franchiseId).toBe("f1");
+    expect(cards[0]?.score).toBe(9);
     expect(cards[0]?.gradedPicks).toBe(1);
+  });
+
+  it("curves the totals by endpoint percentile: best manager A+, worst F", () => {
+    // Five managers with distinct totals -> percentiles 1, .75, .5, .25, 0.
+    const cards = reportCards([
+      pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", voe: 40 }),
+      pick({ overallPick: 2, franchiseId: "f2", managerName: "bravo", voe: 20 }),
+      pick({ overallPick: 3, franchiseId: "f3", managerName: "charlie", voe: 0 }),
+      pick({ overallPick: 4, franchiseId: "f4", managerName: "delta", voe: -20 }),
+      pick({ overallPick: 5, franchiseId: "f5", managerName: "echo", voe: -40 }),
+    ]);
+    expect(cards.map((c) => c.franchiseId)).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+    expect(cards.map((c) => c.percentile)).toEqual([1, 0.75, 0.5, 0.25, 0]);
+    expect(cards.map((c) => c.letter)).toEqual(["A+", "A-", "B", "C+", "F"]);
+  });
+
+  it("gives managers tied on total the same percentile and letter, sorted by name", () => {
+    const cards = reportCards([
+      pick({ overallPick: 1, franchiseId: "f1", managerName: "zulu", voe: 10 }),
+      pick({ overallPick: 2, franchiseId: "f2", managerName: "bravo", voe: 10 }),
+      pick({ overallPick: 3, franchiseId: "f3", managerName: "charlie", voe: -5 }),
+    ]);
+    expect(cards.map((c) => c.managerName)).toEqual(["bravo", "zulu", "charlie"]);
+    const alpha = cards.find((c) => c.franchiseId === "f1");
+    const bravo = cards.find((c) => c.franchiseId === "f2");
+    expect(bravo?.percentile).toBe(alpha?.percentile);
+    expect(bravo?.letter).toBe(alpha?.letter);
+    expect(cards.find((c) => c.franchiseId === "f3")?.letter).not.toBe(alpha?.letter);
+  });
+
+  it("treats totals equal to the cent as tied despite float noise", () => {
+    const cards = reportCards([
+      pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", voe: 0.1 }),
+      pick({ overallPick: 2, franchiseId: "f1", managerName: "alpha", voe: 0.2 }),
+      pick({ overallPick: 3, franchiseId: "f2", managerName: "bravo", voe: 0.3 }),
+      pick({ overallPick: 4, franchiseId: "f3", managerName: "charlie", voe: -5 }),
+    ]);
+    const a = cards.find((c) => c.franchiseId === "f1");
+    const b = cards.find((c) => c.franchiseId === "f2");
+    expect(a?.score).toBe(0.3);
+    expect(a?.percentile).toBe(b?.percentile);
+  });
+
+  it("gives a lone manager percentile 0.5", () => {
+    const cards = reportCards([
+      pick({ overallPick: 1, franchiseId: "f1", managerName: "alpha", voe: 12 }),
+    ]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.percentile).toBe(0.5);
+    expect(cards[0]?.letter).toBe(letterForPercentile(0.5));
   });
 
   it("marks the manager's max-voe pick as best, ties to the earlier pick", () => {
