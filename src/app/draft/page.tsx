@@ -33,8 +33,10 @@ export default async function DraftPage() {
       <div className="rounded-lg border border-dashed border-gold-500/20 bg-charcoal-800/50 p-4">
         <p className="text-sm text-ivory/60">
           <strong className="text-gold-300">Regrade</strong> compares a pick&apos;s actual season
-          points to the expected value for that round, pooled from this league&apos;s own draft
-          history. <strong className="text-gold-300">Draft Night Grade</strong> is curved against
+          points to the expected value for that positional draft slot (QB1, RB2, …), pooled
+          from this league&apos;s own draft history and scaled to each season&apos;s scoring
+          level; letter grades curve VOE among the same position in the same season.{" "}
+          <strong className="text-gold-300">Draft Night Grade</strong> is curved against
           market ADP at the time of the draft and is approximate. See the manager pages for
           per-franchise best picks.
         </p>

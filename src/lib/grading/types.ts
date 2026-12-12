@@ -20,6 +20,12 @@ export interface GradablePick {
    * (Fantasy Football Calculator). Null when the player could not be
    * matched by name — never guessed. */
   adpAtPick: number | null;
+  /** Roster position of the drafted player (`players.position`: one of
+   * QB, RB, WR, TE, K, DST). Null when the pick has no player record —
+   * such picks are never graded and occupy no positional slot.
+   * The Regrade's expected-value curve is per (position, draft slot):
+   * QB1 is compared to other QB1s, not to the whole draft class. */
+  position: string | null;
 }
 
 export interface RegradeResult {
