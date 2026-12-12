@@ -1,0 +1,17 @@
+{
+  "source": "ESPN public weekly player stats (standard PPR = this league's scoring_rules for 2024-2025), weeks 1-17 summed. Verified equal to lineup_entries totals for 6 full-season players in 2025 (Smith-Njigba, Stafford, Jacobs, Kamara, Aubrey, Dicker). Looked up 2026-12-12 for drafted players with no lineup_entries rows in their draft season (owner decision: grade them on what they actually scored; 0 is a real score).",
+  "seasons": {
+    "2024": {
+      "4d8c44a0-1da3-4c79-b1b1-ebef81496c7d": { "name": "Darius Slayton", "points": 110.0 }
+    },
+    "2025": {
+      "1c7660a7-2fbf-46fa-9959-f5016952bd9a": { "name": "Joe Mixon", "points": 0 },
+      "9faef267-cb8a-4788-a6c9-30e39aa760aa": { "name": "Darnell Mooney", "points": 77.3 },
+      "ed21a2ef-a1cf-438d-a747-b5d5acf8b9f9": { "name": "Jack Bech", "points": 42.4 },
+      "0fd36d18-8aa4-41ee-9d25-979e15ed3319": { "name": "Najee Harris", "points": 11.6 },
+      "87b5d42e-002e-444f-84c8-4e5ccd7de51e": { "name": "Tyler Allgeier", "points": 120.1 },
+      "7c281864-0719-45b1-87ee-a024fa7ee934": { "name": "Jason Sanders", "points": 0 },
+      "950d603f-28b3-48d0-aa1c-d812413e9c3e": { "name": "Isaac Guerendo", "points": 0 }
+    }
+  }
+}

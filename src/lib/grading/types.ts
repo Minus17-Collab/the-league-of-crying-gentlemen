@@ -11,10 +11,11 @@ export interface GradablePick {
   round: number;
   overallPick: number;
   /** Total fantasy points the drafted player scored that season, from
-   * stored `lineup_entries.points` (or null if the player/season has no
-   * recorded points — e.g. never rostered after being drafted, or data
-   * not yet backfilled). Never computed here — see AGENTS.md "Scoring is
-   * data, never code". */
+   * stored `lineup_entries.points` — or, for a drafted player never on
+   * a league roster that season (no lineup rows at all), from
+   * `data/history/no-roster-points.json` via `resolveSeasonPoints`.
+   * Null only when neither source has points. Never computed here —
+   * see AGENTS.md "Scoring is data, never code". */
   seasonPoints: number | null;
   /** Preseason market ADP for this player, from an external source
    * (Fantasy Football Calculator). Null when the player could not be

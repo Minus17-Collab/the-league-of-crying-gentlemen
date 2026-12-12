@@ -33,6 +33,9 @@ import type {
  *    season and position, banded by PERCENTILE_BANDS — the
  *    lowest-voe pick at a position in a season gets F and the
  *    highest gets A+, so scarce positions (K, D/ST) curve like QBs.
+ *    Archive seasons (`seasons.exclude_from_alltime`, 2023) never
+ *    feed this pool: callers pass `computeRegradeByPool`, which
+ *    grades each archive season against itself alone.
  *
  * 2. Draft Night Grade (curved, ADP-based): needs external preseason
  *    ADP (see scripts/fetch-historical-adp.mjs). `draft_night_grade`
@@ -305,6 +308,35 @@ export function computeRegrade(picks: GradablePick[]): RegradeResult[] {
       regradeRank: rankByPickId.get(pick.draftPickId) ?? null,
     };
   });
+}
+
+/**
+ * Regrade with archive seasons pooled separately. Picks from seasons
+ * flagged `exclude_from_alltime` (2023 — materially different scoring,
+ * "not counted against anything") must not feed the expected-points
+ * curves of counted seasons. Every non-archive pick is graded in one
+ * pool, exactly as `computeRegrade` over those picks; each archive
+ * season is graded alone against its own picks. Results are
+ * concatenated: the counted pool first, then each archive season's.
+ */
+export function computeRegradeByPool(
+  picks: GradablePick[],
+  archiveSeasonIds: ReadonlySet<string>,
+): RegradeResult[] {
+  if (archiveSeasonIds.size === 0) return computeRegrade(picks);
+  const counted = picks.filter((p) => !archiveSeasonIds.has(p.seasonId));
+  const archiveBySeason = new Map<string, GradablePick[]>();
+  for (const pick of picks) {
+    if (!archiveSeasonIds.has(pick.seasonId)) continue;
+    const list = archiveBySeason.get(pick.seasonId) ?? [];
+    list.push(pick);
+    archiveBySeason.set(pick.seasonId, list);
+  }
+  const results = computeRegrade(counted);
+  for (const seasonPicks of archiveBySeason.values()) {
+    results.push(...computeRegrade(seasonPicks));
+  }
+  return results;
 }
 
 /**

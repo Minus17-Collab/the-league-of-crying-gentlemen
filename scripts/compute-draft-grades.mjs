@@ -7,8 +7,16 @@
 //
 //   1. End-of-season Regrade (VOE): pooled per-position draft-slot
 //      decay curve (QB1 vs other QB1s, ...) built purely from this
-//      league's own draft_picks + lineup_entries.points, scaled per
-//      season, no external data.
+//      league's own draft_picks plus season points, scaled per
+//      season. season_points come from lineup_entries — or, for a
+//      drafted player never on a league roster that season (no
+//      lineup_entries rows at all), from
+//      data/history/no-roster-points.json (D1b; owner decision
+//      2026-12-12: grade what he actually scored, 0 if he never
+//      played). Seasons flagged `exclude_from_alltime` (2023 —
+//      different scoring, not counted against anything) never feed
+//      the expected curve: each archive season is graded alone
+//      against itself (computeRegradeByPool; D1b part 2).
 //   2. Draft Night Grade (curved, ADP-based): needs
 //      data/history/adp-{year}.json (see scripts/fetch-historical-adp.mjs).
 //      Inherently approximate — see the data_gaps row this script writes.
@@ -38,8 +46,12 @@ import { createClient } from "@supabase/supabase-js";
 import { dryRunFetch } from "./lib/sync-helpers.mjs";
 import {
   computeDraftNightGrade,
-  computeRegrade,
+  computeRegradeByPool,
 } from "../src/lib/grading/draftGrades.ts";
+import {
+  parseNoRosterPoints,
+  resolveSeasonPoints,
+} from "../src/lib/grading/seasonPoints.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -181,7 +193,9 @@ async function main() {
   // lock-season --confirm flow locks first, but a manual run shouldn't
   // depend on that ordering); the WRITE set below is then narrowed to
   // just that year, so input seasons' rows are never touched (Q8).
-  let seasonsQuery = supabase.from("seasons").select("id, year, is_locked");
+  let seasonsQuery = supabase
+    .from("seasons")
+    .select("id, year, is_locked, exclude_from_alltime");
   if (DRY_RUN && YEAR != null) {
     seasonsQuery = seasonsQuery.eq("year", YEAR);
   } else {
@@ -193,7 +207,7 @@ async function main() {
   if (YEAR != null && !seasonRows.some((s) => s.year === YEAR)) {
     const { data: target, error: targetErr } = await supabase
       .from("seasons")
-      .select("id, year, is_locked")
+      .select("id, year, is_locked, exclude_from_alltime")
       .eq("year", YEAR);
     if (targetErr) throw targetErr;
     if (!target || target.length !== 1) {
@@ -207,6 +221,17 @@ async function main() {
   }
   const seasonIds = seasonRows.map((s) => s.id);
   const yearBySeasonId = new Map(seasonRows.map((s) => [s.id, s.year]));
+  // D1b part 2: archive seasons (2023, exclude_from_alltime) don't feed
+  // the expected-points curve — each is graded alone against itself.
+  const archiveSeasonIds = new Set(
+    seasonRows.filter((s) => s.exclude_from_alltime).map((s) => s.id),
+  );
+  if (archiveSeasonIds.size > 0) {
+    log(
+      "archive seasons graded alone (excluded from the expected curve):",
+      [...archiveSeasonIds].map((id) => yearBySeasonId.get(id)).join(", "),
+    );
+  }
 
   const picks = await fetchAllRows(
     supabase
@@ -237,13 +262,25 @@ async function main() {
     "id",
   );
 
-  // season_points per (player_id, season_id)
+  // D1b (owner decision 2026-12-12): drafted players never on a league
+  // roster that season have no lineup_entries rows at all; their real
+  // season points come from this file (0 is a real score).
+  const noRosterPoints = parseNoRosterPoints(
+    loadJson("data/history/no-roster-points.json"),
+  );
+
+  // season_points per (player_id, season_id); a separate Set records
+  // which (player, season) keys have ANY lineup_entries row — even
+  // all-null-points rows mean the lineup sum is used and the
+  // no-roster file is never consulted (D1b).
   const seasonPointsByPlayerSeason = new Map();
+  const hasLineupRowsByPlayerSeason = new Set();
   for (const entry of lineupEntries) {
-    if (entry.points == null) continue;
     const seasonId = seasonIdByTeamId.get(entry.team_id);
     if (!seasonId) continue;
     const key = `${entry.player_id}|${seasonId}`;
+    hasLineupRowsByPlayerSeason.add(key);
+    if (entry.points == null) continue;
     seasonPointsByPlayerSeason.set(
       key,
       (seasonPointsByPlayerSeason.get(key) ?? 0) + entry.points,
@@ -327,12 +364,29 @@ async function main() {
   // Build gradable picks
   let unmatchedDraftedPlayers = 0;
   let picksWithNoAdp = 0;
+  const seasonPointsSources = []; // D1b: per-pick provenance, for reporting
   const gradablePicks = picks.map((pick) => {
     const seasonId = pick.season_id;
     const year = yearBySeasonId.get(seasonId);
-    const seasonPoints = pick.player_id
-      ? seasonPointsByPlayerSeason.get(`${pick.player_id}|${seasonId}`) ?? null
+    const key = `${pick.player_id}|${seasonId}`;
+    const resolved = pick.player_id
+      ? resolveSeasonPoints({
+          lineupTotal: seasonPointsByPlayerSeason.get(key),
+          hasLineupRows: hasLineupRowsByPlayerSeason.has(key),
+          fallback: noRosterPoints.get(year)?.get(pick.player_id),
+        })
       : null;
+    const seasonPoints = resolved?.points ?? null;
+    if (resolved != null) {
+      seasonPointsSources.push({
+        seasonId,
+        year,
+        overallPick: pick.overall_pick,
+        name: playerById.get(pick.player_id)?.full_name ?? pick.player_id,
+        points: resolved.points,
+        source: resolved.source,
+      });
+    }
     const adpMap = adpLookupByYear.get(year) ?? new Map();
     const adpAtPick = pick.player_id ? adpMap.get(pick.player_id) ?? null : null;
     const position = pick.player_id ? playerById.get(pick.player_id)?.position ?? null : null;
@@ -349,8 +403,39 @@ async function main() {
     };
   });
 
+  // D1b report: which picks' season points came from the fallback
+  // file, and which drafted players still have no points anywhere. A
+  // locked season's grades freeze at write time, so a "missing" pick
+  // in one must be fixed in no-roster-points.json — never guessed.
+  const lockedSeasonIds = new Set(
+    seasonRows.filter((s) => s.is_locked).map((s) => s.id),
+  );
+  const fromFile = seasonPointsSources.filter((s) => s.source === "no-roster-file");
+  if (fromFile.length > 0) {
+    log("season points from data/history/no-roster-points.json (never on a league roster):");
+    for (const s of fromFile) log("  ", s.year, s.name, `${s.points} pts`);
+  }
+  const missingSeasonPoints = seasonPointsSources.filter((s) => s.source === "missing");
+  if (missingSeasonPoints.length > 0) {
+    const describeMissing = (s) => `${s.year} pick ${s.overallPick} (${s.name})`;
+    warn(
+      "no season points anywhere for drafted picks (season_points stays null):",
+      missingSeasonPoints.map(describeMissing).join("; "),
+    );
+    const lockedMissing = missingSeasonPoints.filter((s) => lockedSeasonIds.has(s.seasonId));
+    if (lockedMissing.length > 0) {
+      const msg =
+        "MISSING season points for locked-season picks: " +
+        lockedMissing.map(describeMissing).join("; ") +
+        " — add them to data/history/no-roster-points.json rather than writing a guess.";
+      if (!DRY_RUN) throw new Error(msg);
+      warn(msg);
+      process.exitCode = 1;
+    }
+  }
+
   log("computing regrade + draft night grade for", gradablePicks.length, "picks...");
-  const regrades = computeRegrade(gradablePicks);
+  const regrades = computeRegradeByPool(gradablePicks, archiveSeasonIds);
   const draftNights = computeDraftNightGrade(gradablePicks);
   const regradeByPickId = new Map(regrades.map((r) => [r.draftPickId, r]));
   const draftNightByPickId = new Map(draftNights.map((r) => [r.draftPickId, r]));

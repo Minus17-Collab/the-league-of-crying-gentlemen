@@ -135,7 +135,15 @@ plan D1; one locked-write-bypass transaction, VOE/expected/grade/rank only).
   `scripts/compute-draft-grades.mjs` (computes both gradings, upserts
   `draft_pick_grades`, logs a `data_gaps` row documenting the ADP
   approximation; the 2023 rush-yardage scoring-override gap was resolved
-  2026-12-10, and season_points come from stored lineup points). Re-run `compute-draft-grades.mjs
+  2026-12-10, and season_points come from stored lineup points).
+  Drafted players who never made a league roster that season have no
+  lineup rows at all, so their real season points come from
+  `data/history/no-roster-points.json` instead (owner decision
+  2026-12-12: grade what they actually scored — 0 if they never
+  played). Expected values are learned from every season that counts
+  toward all-time records; 2023, an archive season with different
+  scoring, is graded only against itself (`computeRegradeByPool` over
+  `seasons.exclude_from_alltime`). Re-run `compute-draft-grades.mjs
   --year <year>` whenever `draft_picks`/`lineup_entries` change for a
   locked season, or once a future season becomes locked (after
   `fetch-historical-adp.mjs` has produced that year's file — don't
