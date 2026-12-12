@@ -16,6 +16,7 @@
 import { createClient } from "@/lib/supabase/public";
 import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 import { careerTotals, isWinnersBracketWin, pickFavorites, type CareerTotals } from "@/lib/managers/summary";
+import { undraftedGems, type GemEntry, type UndraftedGems } from "@/lib/draft/summary";
 
 export interface Manager {
   franchiseId: string;
@@ -1038,6 +1039,101 @@ export async function getDraftBoard(): Promise<DraftBoardPick[]> {
       };
     })
     .sort((a, b) => a.year - b.year || a.overallPick - b.overallPick);
+}
+
+/** Undrafted-gem lists per season for the /draft page: the top
+ * never-drafted QBs and flex players by points scored while on a league
+ * roster (see `undraftedGems` in lib/draft/summary for the rules). A
+ * season only appears if it has lineup_entries to measure. */
+export async function getUndraftedGemsByYear(): Promise<Map<number, UndraftedGems>> {
+  const supabase = createClient();
+  // lineup_entries and draft_picks grow every season, so they (and
+  // players) are paged past the 1,000-row cap (see I-02).
+  const [
+    { data: seasons, error: seasonsErr },
+    { data: teams, error: teamsErr },
+    { data: franchises, error: franchisesErr },
+    players,
+    picks,
+    entries,
+  ] = await Promise.all([
+    supabase.from("seasons").select("id, year"),
+    supabase.from("teams").select("id, season_id, franchise_id"),
+    supabase.from("franchises").select("id, display_name"),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("players")
+        .select("id, full_name, position")
+        .order("id")
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("draft_picks")
+        .select("season_id, player_id")
+        .order("id")
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      supabase
+        .from("lineup_entries")
+        .select("team_id, player_id, week, points")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (seasonsErr) throw seasonsErr;
+  if (teamsErr) throw teamsErr;
+  if (franchisesErr) throw franchisesErr;
+
+  const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
+  const nameByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.display_name]));
+  const seasonByTeamId = new Map((teams ?? []).map((t) => [t.id, t.season_id]));
+  const teamInfo = new Map(
+    (teams ?? []).map((t) => [
+      t.id,
+      {
+        franchiseId: t.franchise_id,
+        managerName: nameByFranchiseId.get(t.franchise_id) ?? "Unknown",
+      },
+    ]),
+  );
+  const playersById = new Map(
+    players.map((p) => [p.id, { name: p.full_name, position: p.position }]),
+  );
+
+  const draftedBySeason = new Map<string, Set<string>>();
+  for (const p of picks) {
+    if (p.player_id == null) continue;
+    const set = draftedBySeason.get(p.season_id) ?? new Set<string>();
+    set.add(p.player_id);
+    draftedBySeason.set(p.season_id, set);
+  }
+
+  const entriesBySeason = new Map<string, GemEntry[]>();
+  for (const e of entries) {
+    const seasonId = seasonByTeamId.get(e.team_id);
+    if (seasonId == null) continue;
+    const list = entriesBySeason.get(seasonId) ?? [];
+    list.push({ playerId: e.player_id, teamId: e.team_id, week: e.week, points: e.points });
+    entriesBySeason.set(seasonId, list);
+  }
+
+  const result = new Map<number, UndraftedGems>();
+  for (const [seasonId, seasonEntries] of entriesBySeason) {
+    const year = yearBySeasonId.get(seasonId);
+    if (year == null) continue;
+    result.set(
+      year,
+      undraftedGems(
+        seasonEntries,
+        draftedBySeason.get(seasonId) ?? new Set<string>(),
+        playersById,
+        teamInfo,
+      ),
+    );
+  }
+  return result;
 }
 
 export interface LeagueAward {
