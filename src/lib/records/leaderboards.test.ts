@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { careerRecords, highestSingleWeek, longestLosingStreak, seasonTotals, highestScoringSeason } from "./engine";
-import { agreesWithRecord, allTimeLeaderboards, computedLeaderboards, rankTop, SINGLE_GAME_RECORDS, singleGameLeaderboards } from "./leaderboards";
+import { agreesWithRecord, allTimeLeaderboards, computedLeaderboards, DRAFTER_RECORDS, drafterLeaderboards, rankTop, SINGLE_GAME_RECORDS, singleGameLeaderboards } from "./leaderboards";
+import type { DrafterCareer } from "@/lib/draft/summary";
 import type { TeamWeekResult } from "./types";
 
 function game(franchiseId: string, seasonYear: number, week: number, points: number, opponentFranchiseId: string, opponentPoints: number, isPlayoff = false): TeamWeekResult {
@@ -287,5 +288,49 @@ describe("computedLeaderboards", () => {
       ["b", 150, 3],
       ["a", 300, 3],
     ]);
+  });
+});
+
+describe("drafterLeaderboards", () => {
+  const career = (id: string, meanPercentile: number, drafts = 2, totalVoe = 0): DrafterCareer => ({
+    franchiseId: id,
+    managerName: id,
+    drafts,
+    meanPercentile,
+    totalVoe,
+  });
+
+  it("ranks the best drafter by mean percentile desc and the worst asc", () => {
+    const boards = drafterLeaderboards([career("a", 0.9), career("b", 0.5), career("c", 0.1)]);
+    expect(boards.get("career_best_drafter")?.map((e) => e.franchiseId)).toEqual(["a", "b", "c"]);
+    expect(boards.get("career_worst_drafter")?.map((e) => e.franchiseId)).toEqual(["c", "b", "a"]);
+  });
+
+  it("carries drafts and draftVoe in context and gives ties the same rank", () => {
+    const boards = drafterLeaderboards([
+      career("a", 0.8, 3, 12.3),
+      career("b", 0.8, 4, -5),
+      career("c", 0.2, 2, -30),
+    ]);
+    const best = boards.get("career_best_drafter") ?? [];
+    expect(best.map((e) => e.rank)).toEqual([1, 1, 3]);
+    expect(best[0]?.context).toMatchObject({ drafts: 3, draftVoe: 12.3 });
+    expect(boards.get("career_worst_drafter")?.[0]?.context).toMatchObject({ drafts: 2, draftVoe: -30 });
+  });
+
+  it("defines both records in the career section, worst as shame", () => {
+    const byKey = new Map(DRAFTER_RECORDS.map((d) => [d.key, d]));
+    expect(byKey.get("career_best_drafter")).toMatchObject({
+      title: "Best Drafter",
+      direction: "desc",
+      shame: false,
+      section: "career",
+    });
+    expect(byKey.get("career_worst_drafter")).toMatchObject({
+      title: "Worst Drafter",
+      direction: "asc",
+      shame: true,
+      section: "career",
+    });
   });
 });

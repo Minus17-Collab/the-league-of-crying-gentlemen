@@ -19,6 +19,11 @@ describe("formatRecordValue", () => {
     expect(formatRecordValue("alltime_toughest_schedule", 23286.18)).toBe("23,286.18");
     expect(formatRecordValue("alltime_best_avg_margin_of_victory", 12.3)).toBe("12.30");
   });
+
+  it("formats drafter keys as the letter grade of the mean percentile", () => {
+    expect(formatRecordValue("career_best_drafter", 0.97)).toBe("A+");
+    expect(formatRecordValue("career_worst_drafter", 0)).toBe("F");
+  });
 });
 
 describe("formatContextNumber", () => {

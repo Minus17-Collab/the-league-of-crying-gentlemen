@@ -66,6 +66,13 @@ function contextLabel(context: Record<string, unknown>, sides: [Side, Side] | nu
   } else if (typeof context.games === "number") {
     parts.push(`${context.games} games`);
   }
+  const draftVoe = context.draftVoe;
+  if (typeof context.drafts === "number" && typeof draftVoe === "number") {
+    // Short enough for a 375px leaderboard row (it truncates); whole
+    // points, so a tiny negative never prints as "-0.0".
+    const pts = Math.round(draftVoe);
+    parts.push(`avg of ${context.drafts} drafts · ${pts > 0 ? "+" : ""}${pts === 0 ? 0 : pts} pts vs exp.`);
+  }
   return parts.join(" \u00b7 ");
 }
 

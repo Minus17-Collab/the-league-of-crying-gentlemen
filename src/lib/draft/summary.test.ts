@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { letterForPercentile } from "@/lib/grading/draftGrades";
 import {
+  drafterCareers,
   drafterLabel,
   reportCards,
   stealAndBust,
@@ -184,6 +185,63 @@ describe("reportCards", () => {
     expect(alpha?.best.playerName).toBe("Earlier");
     expect(alpha?.best.voe).toBe(10);
     expect(alpha?.gradedPicks).toBe(3);
+  });
+});
+
+describe("drafterCareers", () => {
+  function card(franchiseId: string, percentile: number, score: number): ReportCard {
+    return { franchiseId, managerName: franchiseId, score, percentile, letter: letterForPercentile(percentile), gradedPicks: 1, best: { playerName: null, voe: 0 } };
+  }
+
+  it("averages each manager's yearly percentiles across their graded seasons", () => {
+    const careers = drafterCareers([
+      { year: 2024, cards: [card("f1", 1, 40), card("f2", 0, -40)] },
+      { year: 2025, cards: [card("f1", 0.5, 0), card("f2", 1, 30), card("f3", 0.25, -10)] },
+    ]);
+    const byId = new Map(careers.map((c) => [c.franchiseId, c]));
+    expect(byId.get("f1")).toMatchObject({ drafts: 2, meanPercentile: 0.75, totalVoe: 40 });
+    expect(byId.get("f2")).toMatchObject({ drafts: 2, meanPercentile: 0.5, totalVoe: -10 });
+  });
+
+  it("excludes managers with fewer than minDrafts graded seasons", () => {
+    const careers = drafterCareers([
+      { year: 2024, cards: [card("f1", 1, 40)] },
+      { year: 2025, cards: [card("f1", 0.5, 0), card("f3", 0.25, -10)] },
+    ]);
+    expect(careers.map((c) => c.franchiseId)).toEqual(["f1"]);
+    expect(
+      drafterCareers([{ year: 2024, cards: [card("f3", 0.25, -10)] }], 1).map((c) => c.franchiseId),
+    ).toEqual(["f3"]);
+  });
+
+  it("ties equal means despite float noise", () => {
+    const careers = drafterCareers([
+      { year: 2024, cards: [card("f1", 6 / 9, 0), card("f2", 7 / 9, 0)] },
+      { year: 2025, cards: [card("f1", 8 / 9, 0), card("f2", 7 / 9, 0)] },
+    ]);
+    expect(careers[0]?.meanPercentile).toBe(careers[1]?.meanPercentile);
+  });
+
+  it("sums the yearly report-card scores into totalVoe", () => {
+    const careers = drafterCareers([
+      { year: 2024, cards: [card("f1", 1, 40.25)] },
+      { year: 2025, cards: [card("f1", 0.5, -10.15)] },
+    ]);
+    expect(careers[0]?.totalVoe).toBe(30.1);
+    expect(careers[0]?.drafts).toBe(2);
+  });
+
+  it("does not count a season that produced no report card for that manager", () => {
+    const careers = drafterCareers([
+      { year: 2024, cards: [card("f1", 1, 40), card("f2", 0, -40)] },
+      { year: 2025, cards: [] }, // season with no graded picks
+      { year: 2026, cards: [card("f2", 1, 30), card("f9", 0, -20)] }, // f1 absent
+    ]);
+    const byId = new Map(careers.map((c) => [c.franchiseId, c]));
+    // f1 and f9 each have one graded season: not ranked.
+    expect(byId.get("f1")).toBeUndefined();
+    expect(byId.get("f9")).toBeUndefined();
+    expect(byId.get("f2")).toMatchObject({ drafts: 2, meanPercentile: 0.5, totalVoe: -10 });
   });
 });
 

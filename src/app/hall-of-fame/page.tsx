@@ -12,7 +12,7 @@ import { RecordCard as RecordCardBase } from "@/components/RecordCard";
 import { Disclosure } from "@/components/Disclosure";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { getAwards, getChampions } from "@/lib/data/league";
-import { getComputedRecords, getSingleGameRecords, type ComputedRecordEntry } from "@/lib/data/records";
+import { getComputedRecords, getDrafterRecords, getSingleGameRecords, type ComputedRecordEntry } from "@/lib/data/records";
 import { getAccolades } from "@/lib/data/accolades";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
@@ -74,7 +74,8 @@ function Grid({
           key={c.definition.key}
           title={c.definition.title}
           scope={c.definition.section === "playoffs" ? "Playoffs" : undefined}
-          value={formatRecordValue(c.definition.key, c.value)}
+          // No qualifying holder yet: a dash, not a fake "0.00" or "F".
+          value={c.holders.length === 0 ? "—" : formatRecordValue(c.definition.key, c.value)}
           description={c.definition.description}
           holders={c.holders}
           recordKey={c.definition.key}
@@ -110,7 +111,7 @@ function RecordCard({
 }
 
 export default async function HallOfFame() {
-  const [allTime, years, champions, awards, singleGame, accolades, computed] = await Promise.all([
+  const [allTime, years, champions, awards, singleGame, accolades, computed, drafterRecords] = await Promise.all([
     getAllTimeRecords(),
     getIncludedSeasonYears(),
     getChampions(),
@@ -118,6 +119,7 @@ export default async function HallOfFame() {
     getSingleGameRecords(),
     getAccolades(),
     getComputedRecords(),
+    getDrafterRecords(),
   ]);
   const boards = await getAllTimeLeaderboards(allTime);
 
@@ -302,7 +304,7 @@ export default async function HallOfFame() {
         <Grid
           entries={careerRecords}
           boards={boards}
-          computed={computed.filter((c) => c.definition.section === "career")}
+          computed={[...computed.filter((c) => c.definition.section === "career"), ...drafterRecords]}
         />
       </section>
 

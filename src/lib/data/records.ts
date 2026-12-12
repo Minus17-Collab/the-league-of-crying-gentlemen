@@ -16,6 +16,8 @@
 
 import { createClient } from "@/lib/supabase/public";
 import { fetchAllRows } from "./fetchAllRows";
+import { getDraftBoard, type DraftBoardPick } from "./league";
+import { drafterCareers, reportCards } from "@/lib/draft/summary";
 import {
   agreesWithRecord,
   allTimeLeaderboards,
@@ -26,6 +28,8 @@ import {
   type ComputedRecordDefinition,
   COMPUTED_RECORDS,
   computedLeaderboards,
+  DRAFTER_RECORDS,
+  drafterLeaderboards,
 } from "@/lib/records/leaderboards";
 import type { TeamWeekResult } from "@/lib/records/types";
 
@@ -453,4 +457,38 @@ export async function getComputedRecords(): Promise<ComputedRecordEntry[]> {
   const completed = (seasons ?? []).filter((s) => s.is_locked && !s.exclude_from_alltime);
   const boards = computedLeaderboards(await loadTeamWeekResults(completed));
   return COMPUTED_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
+}
+
+/**
+ * Best and worst drafter: the mean of each manager's yearly curved
+ * report-card percentile, over the same seasons as the career records
+ * (locked, not `exclude_from_alltime`). Ranked at build time from the
+ * stored draft grades through `getDraftBoard`; no record_results row.
+ */
+export async function getDrafterRecords(): Promise<ComputedRecordEntry[]> {
+  const supabase = createClient();
+  const [{ data: seasons, error }, franchiseNames, board] = await Promise.all([
+    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime"),
+    getFranchiseNames(),
+    getDraftBoard(),
+  ]);
+  if (error) throw error;
+  const eligibleYears = new Set(
+    (seasons ?? []).filter((s) => s.is_locked && !s.exclude_from_alltime).map((s) => s.year),
+  );
+
+  const picksByYear = new Map<number, DraftBoardPick[]>();
+  for (const p of board) {
+    if (!eligibleYears.has(p.year)) continue;
+    const picks = picksByYear.get(p.year) ?? [];
+    picks.push(p);
+    picksByYear.set(p.year, picks);
+  }
+  const seasonCards = [...picksByYear.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([year, picks]) => ({ year, cards: reportCards(picks) }));
+  const boards = drafterLeaderboards(drafterCareers(seasonCards));
+  return DRAFTER_RECORDS.map((definition) =>
+    toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames),
+  );
 }

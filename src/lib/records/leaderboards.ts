@@ -17,6 +17,7 @@ import {
   seasonTotals,
   toughestSchedule,
 } from "./engine";
+import type { DrafterCareer } from "@/lib/draft/summary";
 import type { TeamWeekResult } from "./types";
 
 export interface LeaderboardEntry {
@@ -314,5 +315,30 @@ export function computedLeaderboards(completedGames: TeamWeekResult[], n = 5): M
   boards.set("career_fewest_points", rankTop(pointRows.filter((r) => hasSeasons(r.franchiseId)), "asc", n));
   boards.set("alltime_worst_win_percentage", rankTop(winPctRows, "asc", n));
   boards.set("alltime_lowest_scoring_playoff_run", rankTop(runRows, "asc", n));
+  return boards;
+}
+
+/**
+ * Best/Worst drafter: the mean of a manager's yearly curved draft
+ * report card (A+ = best draft of that season, F = worst). No
+ * record_results row — ranked at build time like COMPUTED_RECORDS.
+ */
+export const DRAFTER_RECORDS: ComputedRecordDefinition[] = [
+  { key: "career_best_drafter", title: "Best Drafter", description: "Average of each season's curved draft report card (A+ best draft of the year, F worst). Needs at least 2 drafts.", direction: "desc", shame: false, section: "career" },
+  { key: "career_worst_drafter", title: "Worst Drafter", description: "Average of each season's curved draft report card (A+ best draft of the year, F worst). Needs at least 2 drafts.", direction: "asc", shame: true, section: "career" },
+];
+
+/** Top-N for each DRAFTER_RECORDS key, from `drafterCareers` output.
+ * Rows carry the mean percentile as value and the manager's draft count
+ * and total VOE as context. */
+export function drafterLeaderboards(careers: DrafterCareer[], n = 5): Map<string, LeaderboardEntry[]> {
+  const rows: Candidate[] = careers.map((c) => ({
+    franchiseId: c.franchiseId,
+    value: c.meanPercentile,
+    context: { drafts: c.drafts, draftVoe: c.totalVoe },
+  }));
+  const boards = new Map<string, LeaderboardEntry[]>();
+  boards.set("career_best_drafter", rankTop(rows, "desc", n));
+  boards.set("career_worst_drafter", rankTop(rows, "asc", n));
   return boards;
 }
