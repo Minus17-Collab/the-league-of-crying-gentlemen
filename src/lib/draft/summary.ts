@@ -7,6 +7,8 @@
  * lib/grading/draftGrades (one implementation per algorithm).
  *
  * Each helper answers for ONE season — callers group by season first.
+ * The exception is `drafterCareers`, which aggregates the per-season
+ * report cards into all-time drafting records.
  */
 
 import { endpointPercentile, letterForPercentile } from "@/lib/grading/draftGrades";
@@ -123,6 +125,65 @@ export function drafterLabel(cards: ReportCard[], card: ReportCard): "best" | "w
   if (card.score === top) return "best";
   if (card.score === bottom) return "worst";
   return null;
+}
+
+export interface DrafterCareer {
+  franchiseId: string;
+  managerName: string;
+  /** Graded seasons counted — the seasons whose report cards include
+   * this manager (a season with no cards for them is not a draft). */
+  drafts: number;
+  /** Mean of the manager's yearly report-card percentile (0-1). */
+  meanPercentile: number;
+  /** Sum of the manager's yearly report-card scores (total VOE). */
+  totalVoe: number;
+}
+
+/** All-time drafting record: the mean of a manager's yearly curved
+ * report-card percentile across every season that produced a card for
+ * them. `seasons` carries only eligible seasons (locked and not
+ * exclude_from_alltime) — filtering is the caller's job. A manager
+ * needs `minDrafts` graded seasons to be ranked. Sorted by
+ * meanPercentile desc, franchiseId asc. */
+export function drafterCareers(
+  seasons: { year: number; cards: ReportCard[] }[],
+  minDrafts = 2,
+): DrafterCareer[] {
+  const byFranchise = new Map<
+    string,
+    { managerName: string; percentiles: number[]; voeCents: number }
+  >();
+  for (const { cards } of seasons) {
+    for (const card of cards) {
+      const bucket = byFranchise.get(card.franchiseId) ?? {
+        managerName: card.managerName,
+        percentiles: [],
+        voeCents: 0,
+      };
+      bucket.managerName = card.managerName;
+      bucket.percentiles.push(card.percentile);
+      // Integer cents, same convention as totalVoe(): no float noise.
+      bucket.voeCents += Math.round(card.score * 100);
+      byFranchise.set(card.franchiseId, bucket);
+    }
+  }
+  const careers: DrafterCareer[] = [];
+  for (const [franchiseId, bucket] of byFranchise) {
+    const drafts = bucket.percentiles.length;
+    if (drafts < minDrafts) continue;
+    careers.push({
+      franchiseId,
+      managerName: bucket.managerName,
+      drafts,
+      // Rounded so equal means (e.g. (6/9 + 8/9)/2 and 7/9) tie exactly.
+      meanPercentile:
+        Math.round((bucket.percentiles.reduce((sum, p) => sum + p, 0) / drafts) * 1e9) / 1e9,
+      totalVoe: bucket.voeCents / 100,
+    });
+  }
+  return careers.sort(
+    (a, b) => b.meanPercentile - a.meanPercentile || a.franchiseId.localeCompare(b.franchiseId),
+  );
 }
 
 /** One lineup_entries row: the player, the team holding him, the week,

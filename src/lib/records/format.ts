@@ -6,6 +6,13 @@
  * as "9.00" instead of "9", and large point totals with no thousands
  * separator).
  */
+import { letterForPercentile } from "@/lib/grading/draftGrades";
+
+const DRAFTER_KEYS = new Set(["career_best_drafter", "career_worst_drafter"]);
+
+function isDrafterKey(key: string): boolean {
+  return DRAFTER_KEYS.has(key);
+}
 
 function isStreakKey(key: string): boolean {
   return key.includes("streak");
@@ -25,6 +32,10 @@ function isWinPctKey(key: string): boolean {
 
 /** The primary displayed value for a record card/leaderboard row. */
 export function formatRecordValue(key: string, value: number): string {
+  if (isDrafterKey(key)) {
+    // Drafter records store a 0-1 mean percentile; show its letter.
+    return letterForPercentile(value);
+  }
   if (isStreakKey(key) || isCountKey(key)) {
     // Streaks, wins, and losses are always whole numbers.
     return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
