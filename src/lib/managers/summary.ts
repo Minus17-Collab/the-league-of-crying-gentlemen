@@ -84,3 +84,44 @@ export function ordinal(n: number): string {
 export function formatRecord(r: { wins: number; losses: number; ties: number }): string {
   return `${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ""}`;
 }
+
+export interface RivalryRecord {
+  opponentFranchiseId: string;
+  opponentName: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  games: number;
+}
+
+/** "Owns" and "Nemesis" picks for the rivalry cards: the best and worst
+ * head-to-head win rates among opponents met at least `minGames` times.
+ * A tie counts as half a win; win-% ties break by more games, then by
+ * opponent name. Nemesis is null when it would be the same opponent. */
+export function rivalryHighlights<T extends RivalryRecord>(
+  rivalries: readonly T[],
+  minGames = 3,
+): { owns: T | null; nemesis: T | null } {
+  const qualifying = rivalries.filter((r) => r.games >= minGames);
+  const winPct = (r: RivalryRecord) => (r.wins + 0.5 * r.ties) / r.games;
+  const pick = (compare: (a: T, b: T) => number): T | null => {
+    let top: T | null = null;
+    for (const r of qualifying) if (top === null || compare(r, top) < 0) top = r;
+    return top;
+  };
+  const owns = pick(
+    (a, b) =>
+      winPct(b) - winPct(a) || b.games - a.games || a.opponentName.localeCompare(b.opponentName),
+  );
+  const worst = pick(
+    (a, b) =>
+      winPct(a) - winPct(b) || b.games - a.games || a.opponentName.localeCompare(b.opponentName),
+  );
+  return {
+    owns,
+    nemesis:
+      worst !== null && owns !== null && worst.opponentFranchiseId === owns.opponentFranchiseId
+        ? null
+        : worst,
+  };
+}
