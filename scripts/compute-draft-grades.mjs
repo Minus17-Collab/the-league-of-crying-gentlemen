@@ -1,14 +1,14 @@
 // Computes `draft_pick_grades` for a season (see AGENTS.md
 // "Seasons are immutable once locked" and ROADMAP.md 3.5.2 "Draft
 // grading"). Two independent gradings, both explained in detail in
-// src/lib/grading/draftGrades.ts's header comment — THIS FILE MIRRORS
-// THAT MODULE'S LOGIC IN PLAIN JS (same pattern as ESPN_STAT_ID_TO_KEY in
-// backfill-supabase.mjs, duplicated because this one-off script runs
-// without a TypeScript toolchain). Keep the two in sync.
+// src/lib/grading/draftGrades.ts's header comment — this file IMPORTS
+// that module's implementation (one implementation per algorithm,
+// .devin/rules/one-implementation.md; Node >= 22.18 strips the types).
 //
-//   1. End-of-season Regrade (VOE): pooled pick-slot decay curve built
-//      purely from this league's own draft_picks + lineup_entries.points,
-//      no external data.
+//   1. End-of-season Regrade (VOE): pooled per-position draft-slot
+//      decay curve (QB1 vs other QB1s, ...) built purely from this
+//      league's own draft_picks + lineup_entries.points, scaled per
+//      season, no external data.
 //   2. Draft Night Grade (curved, ADP-based): needs
 //      data/history/adp-{year}.json (see scripts/fetch-historical-adp.mjs).
 //      Inherently approximate — see the data_gaps row this script writes.
@@ -36,6 +36,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { dryRunFetch } from "./lib/sync-helpers.mjs";
+import {
+  computeDraftNightGrade,
+  computeRegrade,
+} from "../src/lib/grading/draftGrades.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -81,165 +85,6 @@ function warn(...args) {
 }
 function loadJson(relPath) {
   return JSON.parse(readFileSync(join(ROOT, relPath), "utf-8"));
-}
-
-// ---- mirrors src/lib/grading/draftGrades.ts — keep in sync ----
-
-const REGRADE_BANDS = [
-  { min: 60, grade: "A+" },
-  { min: 40, grade: "A" },
-  { min: 25, grade: "A-" },
-  { min: 15, grade: "B+" },
-  { min: 5, grade: "B" },
-  { min: -5, grade: "B-" },
-  { min: -15, grade: "C+" },
-  { min: -25, grade: "C" },
-  { min: -40, grade: "C-" },
-  { min: -60, grade: "D" },
-  { min: Number.NEGATIVE_INFINITY, grade: "F" },
-];
-
-const DRAFT_NIGHT_PERCENTILE_BANDS = [
-  { min: 0.95, grade: "A+" },
-  { min: 0.85, grade: "A" },
-  { min: 0.75, grade: "A-" },
-  { min: 0.6, grade: "B+" },
-  { min: 0.45, grade: "B" },
-  { min: 0.3, grade: "B-" },
-  { min: 0.2, grade: "C+" },
-  { min: 0.1, grade: "C" },
-  { min: 0.05, grade: "C-" },
-  { min: 0.02, grade: "D" },
-  { min: Number.NEGATIVE_INFINITY, grade: "F" },
-];
-
-function bandFor(value, bands) {
-  for (const band of bands) {
-    if (value >= band.min) return band.grade;
-  }
-  return bands[bands.length - 1].grade;
-}
-
-function poolAdjacentViolatorsNonIncreasing(entries) {
-  const blocks = entries.map((e) => ({
-    value: e.value,
-    weight: Math.max(e.weight, 0.0001),
-    count: 1,
-  }));
-  let i = 0;
-  while (i < blocks.length - 1) {
-    if (blocks[i].value < blocks[i + 1].value) {
-      const a = blocks[i];
-      const b = blocks[i + 1];
-      const mergedWeight = a.weight + b.weight;
-      const merged = {
-        value: (a.value * a.weight + b.value * b.weight) / mergedWeight,
-        weight: mergedWeight,
-        count: a.count + b.count,
-      };
-      blocks.splice(i, 2, merged);
-      i = Math.max(i - 1, 0);
-    } else {
-      i += 1;
-    }
-  }
-  const flat = [];
-  for (const block of blocks) {
-    for (let k = 0; k < block.count; k += 1) flat.push(block.value);
-  }
-  return flat;
-}
-
-function computeExpectedPointsByRound(picks) {
-  const rounds = [...new Set(picks.map((p) => p.round))].sort((a, b) => a - b);
-  const byRound = new Map();
-  for (const pick of picks) {
-    if (pick.seasonPoints == null) continue;
-    const bucket = byRound.get(pick.round) ?? { total: 0, count: 0 };
-    bucket.total += pick.seasonPoints;
-    bucket.count += 1;
-    byRound.set(pick.round, bucket);
-  }
-  const averages = rounds.map((round) => {
-    const bucket = byRound.get(round);
-    return { round, value: bucket ? bucket.total / bucket.count : 0, weight: bucket?.count ?? 0 };
-  });
-  const smoothed = poolAdjacentViolatorsNonIncreasing(averages);
-  const result = new Map();
-  smoothed.forEach((value, idx) => result.set(averages[idx].round, value));
-  return result;
-}
-
-function computeRegrade(picks) {
-  const expectedByRound = computeExpectedPointsByRound(picks);
-  const withVoe = picks.map((pick) => {
-    const expectedPoints = expectedByRound.get(pick.round) ?? null;
-    const voe =
-      pick.seasonPoints != null && expectedPoints != null
-        ? pick.seasonPoints - expectedPoints
-        : null;
-    return { pick, expectedPoints, voe };
-  });
-
-  const rankBySeason = new Map();
-  for (const entry of withVoe) {
-    if (entry.voe == null) continue;
-    const list = rankBySeason.get(entry.pick.seasonId) ?? [];
-    list.push({ draftPickId: entry.pick.draftPickId, voe: entry.voe });
-    rankBySeason.set(entry.pick.seasonId, list);
-  }
-  const rankByPickId = new Map();
-  for (const list of rankBySeason.values()) {
-    list.sort((a, b) => b.voe - a.voe);
-    list.forEach((entry, idx) => rankByPickId.set(entry.draftPickId, idx + 1));
-  }
-
-  return withVoe.map(({ pick, expectedPoints, voe }) => ({
-    draftPickId: pick.draftPickId,
-    expectedPoints,
-    voe,
-    regradeGrade: voe != null ? bandFor(voe, REGRADE_BANDS) : null,
-    regradeRank: rankByPickId.get(pick.draftPickId) ?? null,
-  }));
-}
-
-function percentileRank(sorted, value) {
-  if (sorted.length <= 1) return 0.5;
-  let below = 0;
-  let equal = 0;
-  for (const v of sorted) {
-    if (v < value) below += 1;
-    else if (v === value) equal += 1;
-  }
-  return (below + equal / 2) / sorted.length;
-}
-
-function computeDraftNightGrade(picks) {
-  const withReach = picks.map((pick) => ({
-    pick,
-    reachValue: pick.adpAtPick != null ? pick.overallPick - pick.adpAtPick : null,
-  }));
-  const bySeasonSorted = new Map();
-  for (const entry of withReach) {
-    if (entry.reachValue == null) continue;
-    const list = bySeasonSorted.get(entry.pick.seasonId) ?? [];
-    list.push(entry.reachValue);
-    bySeasonSorted.set(entry.pick.seasonId, list);
-  }
-  for (const list of bySeasonSorted.values()) list.sort((a, b) => a - b);
-
-  return withReach.map(({ pick, reachValue }) => {
-    if (reachValue == null) {
-      return { draftPickId: pick.draftPickId, reachValue: null, draftNightGrade: null };
-    }
-    const sorted = bySeasonSorted.get(pick.seasonId) ?? [reachValue];
-    const percentile = percentileRank(sorted, reachValue);
-    return {
-      draftPickId: pick.draftPickId,
-      reachValue,
-      draftNightGrade: bandFor(percentile, DRAFT_NIGHT_PERCENTILE_BANDS),
-    };
-  });
 }
 
 // ---- name matching (this script only — not part of draftGrades.ts) ----
@@ -490,6 +335,7 @@ async function main() {
       : null;
     const adpMap = adpLookupByYear.get(year) ?? new Map();
     const adpAtPick = pick.player_id ? adpMap.get(pick.player_id) ?? null : null;
+    const position = pick.player_id ? playerById.get(pick.player_id)?.position ?? null : null;
     if (pick.player_id && !playerById.has(pick.player_id)) unmatchedDraftedPlayers += 1;
     if (pick.player_id && adpAtPick == null) picksWithNoAdp += 1;
     return {
@@ -499,6 +345,7 @@ async function main() {
       overallPick: pick.overall_pick,
       seasonPoints,
       adpAtPick,
+      position,
     };
   });
 

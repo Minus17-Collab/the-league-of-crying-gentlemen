@@ -259,8 +259,10 @@ export default async function ManagerDetailPage({
         <Disclosure summary="How Regrade and Draft Night Grade are calculated">
           <p>
             Regrade (VOE) compares each pick&apos;s actual season points to the expected value for
-            that draft round, pooled across this league&apos;s own draft history — exact, not
-            curved. Draft Night Grade is curved against market ADP (Fantasy Football Calculator)
+            that positional draft slot (QB1, RB2, …), pooled across this league&apos;s own draft
+            history and scaled to each season&apos;s scoring level — VOE is in season points;
+            the letter grade is curved within the same position and season. Draft Night Grade is curved against
+            market ADP (Fantasy Football Calculator)
             and is approximate — see{" "}
             <code className="rounded bg-charcoal-900 px-1 py-0.5 text-gold-300">data_gaps</code>{" "}
             for details.

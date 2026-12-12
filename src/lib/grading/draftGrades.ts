@@ -8,20 +8,31 @@ import type {
  * Draft pick grading (see AGENTS.md Phase 3.5.2 / ROADMAP.md "Draft
  * grading" and `schema.sql`'s `draft_pick_grades` comment). Pure —
  * no I/O, no database calls, mirrors `lib/scoring/engine.ts`.
+ * Loaded by plain Node too (scripts/compute-draft-grades.mjs imports
+ * this file through type stripping) — keep it free of enums,
+ * namespaces and `@/` imports.
  *
  * Two independent gradings share this module:
  *
- * 1. End-of-season Regrade (uncurved, VOE-based): needs only this
- *    league's own `draft_picks` + season points. Expected points per
- *    pick come from a "pooled pick-slot decay curve" — the average
- *    season points scored by all players taken in the same round,
- *    pooled across every locked season, smoothed into a strictly
- *    non-increasing curve (later rounds can never have a higher
- *    expected value than earlier ones) via isotonic regression
- *    (pool-adjacent-violators). `regrade_grade` bands are fixed VOE
- *    point thresholds, applied identically across all seasons (never
- *    curved), because VOE is already directly comparable in points
- *    across seasons.
+ * 1. End-of-season Regrade v2 (position-adjusted VOE): needs only
+ *    this league's own `draft_picks` + season points. A pick's
+ *    positional draft slot is its 1-based order among same-position
+ *    picks in its season (QB1 = first QB taken; a pick with no
+ *    recorded season points still occupies its slot but is not
+ *    graded). Expected points for (position, slot) come from a pooled
+ *    decay curve: season points are first normalized per season
+ *    (`adj = seasonPoints / scale`, where scale = that season's mean
+ *    graded-pick points over the all-season pooled mean), averaged
+ *    per (position, slot) across every locked season, and smoothed
+ *    into a non-increasing-in-slot curve via isotonic
+ *    regression (pool-adjacent-violators). The curve is trusted only
+ *    up to slot L (the deepest slot with >= 2 samples, else >= 1);
+ *    deeper slots reuse L's value. `voe = (adj - expected) * scale`
+ *    reads back in that season's points. `regrade_grade` is an
+ *    endpoint-inclusive percentile of voe within the pick's own
+ *    season and position, banded by PERCENTILE_BANDS — the
+ *    lowest-voe pick at a position in a season gets F and the
+ *    highest gets A+, so scarce positions (K, D/ST) curve like QBs.
  *
  * 2. Draft Night Grade (curved, ADP-based): needs external preseason
  *    ADP (see scripts/fetch-historical-adp.mjs). `draft_night_grade`
@@ -29,34 +40,17 @@ import type {
  *    season's draft class — because raw reach values aren't
  *    comparable across draft classes of different sizes/ADP sources.
  *
- * Picks with missing inputs (no season points, or no matched ADP)
- * produce null outputs for the fields that depend on that input,
- * never a guessed value (see AGENTS.md "When requirements are
- * ambiguous").
+ * Picks with missing inputs (no season points, unknown position, or
+ * no matched ADP) produce null outputs for the fields that depend on
+ * that input, never a guessed value (see AGENTS.md "When requirements
+ * are ambiguous").
  */
 
-// Fixed VOE bands for the Regrade, in fantasy points above/below
-// expectation. Not curved — see module doc comment. Tune here if the
-// commissioner wants different bands; there is no established
-// precedent in this codebase to match.
-const REGRADE_BANDS: { min: number; grade: string }[] = [
-  { min: 60, grade: "A+" },
-  { min: 40, grade: "A" },
-  { min: 25, grade: "A-" },
-  { min: 15, grade: "B+" },
-  { min: 5, grade: "B" },
-  { min: -5, grade: "B-" },
-  { min: -15, grade: "C+" },
-  { min: -25, grade: "C" },
-  { min: -40, grade: "C-" },
-  { min: -60, grade: "D" },
-  { min: Number.NEGATIVE_INFINITY, grade: "F" },
-];
-
-// Percentile cutoffs (of reach_value, within one season's draft class)
-// used to curve the Draft Night Grade. `min` is the minimum percentile
-// (0-1) required for that grade.
-const DRAFT_NIGHT_PERCENTILE_BANDS: { min: number; grade: string }[] = [
+// Percentile cutoffs (0-1) shared by both curved grades: the Regrade's
+// within-season-and-position voe percentile and the Draft Night
+// Grade's within-season reach_value percentile. `min` is the minimum
+// percentile required for that grade.
+const PERCENTILE_BANDS: { min: number; grade: string }[] = [
   { min: 0.95, grade: "A+" },
   { min: 0.85, grade: "A" },
   { min: 0.75, grade: "A-" },
@@ -77,39 +71,9 @@ function bandFor(value: number, bands: { min: number; grade: string }[]): string
   return bands[bands.length - 1].grade;
 }
 
-/**
- * Pooled, isotonic-smoothed expected points per round, computed from
- * every pick passed in (callers should pass only locked seasons' picks
- * — see AGENTS.md "Seasons are immutable once locked"). Picks with a
- * null `seasonPoints` are excluded from the average for their round.
- */
-export function computeExpectedPointsByRound(
-  picks: GradablePick[],
-): Map<number, number> {
-  const rounds = [...new Set(picks.map((p) => p.round))].sort((a, b) => a - b);
-
-  const byRound = new Map<number, { total: number; count: number }>();
-  for (const pick of picks) {
-    if (pick.seasonPoints == null) continue;
-    const bucket = byRound.get(pick.round) ?? { total: 0, count: 0 };
-    bucket.total += pick.seasonPoints;
-    bucket.count += 1;
-    byRound.set(pick.round, bucket);
-  }
-
-  const averages = rounds.map((round) => {
-    const bucket = byRound.get(round);
-    return { round, value: bucket ? bucket.total / bucket.count : 0, weight: bucket?.count ?? 0 };
-  });
-
-  const smoothed = poolAdjacentViolatorsNonIncreasing(averages);
-
-  const result = new Map<number, number>();
-  smoothed.forEach((value, idx) => result.set(averages[idx].round, value));
-  return result;
-}
-
-/** Proper PAVA over ordered (round) entries, non-increasing target. */
+/** Proper PAVA over ordered entries, non-increasing target. `round`
+ * carries whatever axis the caller sorts on (draft round, positional
+ * slot) — only `value` and `weight` are used. */
 export function poolAdjacentViolatorsNonIncreasing(
   entries: { round: number; value: number; weight: number }[],
 ): number[] {
@@ -146,43 +110,193 @@ export function poolAdjacentViolatorsNonIncreasing(
 }
 
 /**
- * End-of-season Regrade for a set of picks. `picks` should be every
- * graded pick from every locked season (used to build the pooled
- * expected-points curve); `regrade_rank` is computed within each
- * pick's own `seasonId`.
+ * End-of-season Regrade v2 for a set of picks. `picks` should be every
+ * pick from every locked season (used to build the pooled per-position
+ * expected-points curves and the season scales); `regrade_rank` is
+ * computed within each pick's own `seasonId`, and `regrade_grade`
+ * within its own `seasonId` and `position`.
+ *
+ * A pick is graded iff `seasonPoints != null && position != null`.
+ * Ungraded picks still occupy their positional slot (they were still
+ * the Nth of that position taken) and get `expectedPoints` when their
+ * position has a curve, but null `voe`/`regradeGrade`/`regradeRank`.
  */
 export function computeRegrade(picks: GradablePick[]): RegradeResult[] {
-  const expectedByRound = computeExpectedPointsByRound(picks);
+  // 1. Positional slot: within each (season, position), 1-based order
+  //    by overallPick. Picks with null seasonPoints still occupy slots.
+  const slotByPickId = new Map<string, number>();
+  const bySeasonPosition = new Map<string, GradablePick[]>();
+  for (const pick of picks) {
+    if (pick.position == null) continue;
+    const key = `${pick.seasonId}|${pick.position}`;
+    const list = bySeasonPosition.get(key) ?? [];
+    list.push(pick);
+    bySeasonPosition.set(key, list);
+  }
+  for (const list of bySeasonPosition.values()) {
+    [...list]
+      .sort((a, b) => a.overallPick - b.overallPick)
+      .forEach((pick, idx) => slotByPickId.set(pick.draftPickId, idx + 1));
+  }
 
-  const withVoe = picks.map((pick) => {
-    const expectedPoints = expectedByRound.get(pick.round) ?? null;
-    const voe =
-      pick.seasonPoints != null && expectedPoints != null
-        ? pick.seasonPoints - expectedPoints
-        : null;
+  // 2. Season scale over graded picks only: mean seasonPoints within
+  //    the season over the pooled mean across all seasons. Defaults to
+  //    1 when the pooled mean is 0, the season has no graded picks, or
+  //    the season mean is <= 0 or not finite (a non-positive scale
+  //    would invert the adjustment and produce NaN/Infinity voes).
+  const seasonTotals = new Map<string, { total: number; count: number }>();
+  let pooledTotal = 0;
+  let pooledCount = 0;
+  for (const pick of picks) {
+    const points = pick.seasonPoints;
+    if (points == null || pick.position == null) continue;
+    const bucket = seasonTotals.get(pick.seasonId) ?? { total: 0, count: 0 };
+    bucket.total += points;
+    bucket.count += 1;
+    seasonTotals.set(pick.seasonId, bucket);
+    pooledTotal += points;
+    pooledCount += 1;
+  }
+  const pooledMean = pooledCount > 0 ? pooledTotal / pooledCount : 0;
+  const scaleBySeason = new Map<string, number>();
+  for (const pick of picks) {
+    if (scaleBySeason.has(pick.seasonId)) continue;
+    const bucket = seasonTotals.get(pick.seasonId);
+    const seasonMean = bucket != null ? bucket.total / bucket.count : 0;
+    scaleBySeason.set(
+      pick.seasonId,
+      pooledMean !== 0 && Number.isFinite(seasonMean) && seasonMean > 0
+        ? seasonMean / pooledMean
+        : 1,
+    );
+  }
+
+  // 3. Scale-adjusted points per graded pick, pooled into per-position
+  //    per-slot means.
+  const adjByPickId = new Map<string, number>();
+  const slotTotalsByPosition = new Map<string, Map<number, { total: number; count: number }>>();
+  for (const pick of picks) {
+    const points = pick.seasonPoints;
+    const position = pick.position;
+    if (points == null || position == null) continue;
+    const scale = scaleBySeason.get(pick.seasonId) ?? 1;
+    const adj = points / scale;
+    adjByPickId.set(pick.draftPickId, adj);
+    const slot = slotByPickId.get(pick.draftPickId);
+    if (slot == null) continue;
+    const perSlot =
+      slotTotalsByPosition.get(position) ?? new Map<number, { total: number; count: number }>();
+    const bucket = perSlot.get(slot) ?? { total: 0, count: 0 };
+    bucket.total += adj;
+    bucket.count += 1;
+    perSlot.set(slot, bucket);
+    slotTotalsByPosition.set(position, perSlot);
+  }
+
+  // 4. Per-position expected curve: isotonic-smooth the slot means of
+  //    slots 1..L that have samples, where L is the deepest slot with
+  //    n >= 2 (else the deepest with n >= 1). Slots <= L without
+  //    samples inherit the nearest lower sampled slot's smoothed value
+  //    (or the lowest sampled slot's, if none is lower); slots > L
+  //    reuse L's value. A position with no graded picks has no curve.
+  const curveByPosition = new Map<
+    string,
+    { limit: number; expectedBySlot: (number | undefined)[] }
+  >();
+  for (const [position, perSlot] of slotTotalsByPosition) {
+    let limit = 0;
+    for (const [slot, bucket] of perSlot) {
+      if (bucket.count >= 2) limit = Math.max(limit, slot);
+    }
+    if (limit === 0) {
+      for (const slot of perSlot.keys()) limit = Math.max(limit, slot);
+    }
+    if (limit === 0) continue;
+    const sampled = [...perSlot.entries()]
+      .filter(([slot]) => slot <= limit)
+      .sort(([a], [b]) => a - b);
+    // `round` carries the slot index; PAVA ignores the field.
+    const smoothed = poolAdjacentViolatorsNonIncreasing(
+      sampled.map(([slot, bucket]) => ({
+        round: slot,
+        value: bucket.total / bucket.count,
+        weight: bucket.count,
+      })),
+    );
+    const expectedBySlot: (number | undefined)[] = new Array<number | undefined>(limit + 1);
+    sampled.forEach(([slot], idx) => {
+      expectedBySlot[slot] = smoothed[idx];
+    });
+    for (let slot = 1; slot <= limit; slot += 1) {
+      if (expectedBySlot[slot] === undefined && slot > 1) {
+        expectedBySlot[slot] = expectedBySlot[slot - 1];
+      }
+    }
+    if (expectedBySlot[1] === undefined) {
+      let lowest = 2;
+      while (lowest <= limit && expectedBySlot[lowest] === undefined) lowest += 1;
+      for (let slot = 1; slot < lowest; slot += 1) expectedBySlot[slot] = expectedBySlot[lowest];
+    }
+    curveByPosition.set(position, { limit, expectedBySlot });
+  }
+
+  const expectedAdj = (position: string, slot: number): number | null => {
+    const curve = curveByPosition.get(position);
+    if (curve == null) return null;
+    return curve.expectedBySlot[Math.min(slot, curve.limit)] ?? null;
+  };
+
+  // 5. Per-pick expected points (back in that season's points) and voe.
+  const graded = picks.map((pick) => {
+    const slot =
+      pick.position != null ? slotByPickId.get(pick.draftPickId) ?? null : null;
+    const scale = scaleBySeason.get(pick.seasonId) ?? 1;
+    const exp =
+      pick.position != null && slot != null ? expectedAdj(pick.position, slot) : null;
+    const expectedPoints = exp != null ? exp * scale : null;
+    const adj = adjByPickId.get(pick.draftPickId) ?? null;
+    const voe = adj != null && exp != null ? (adj - exp) * scale : null;
     return { pick, expectedPoints, voe };
   });
 
+  // 6. Within-season rank (voe desc, 1-based) across the whole season,
+  //    and per-(season, position) voe pools for the endpoint-inclusive
+  //    percentile that produces regradeGrade.
   const rankBySeason = new Map<string, { draftPickId: string; voe: number }[]>();
-  for (const entry of withVoe) {
-    if (entry.voe == null) continue;
-    const list = rankBySeason.get(entry.pick.seasonId) ?? [];
-    list.push({ draftPickId: entry.pick.draftPickId, voe: entry.voe });
-    rankBySeason.set(entry.pick.seasonId, list);
+  const voeBySeasonPosition = new Map<string, number[]>();
+  for (const entry of graded) {
+    if (entry.voe == null || entry.pick.position == null) continue;
+    const rankList = rankBySeason.get(entry.pick.seasonId) ?? [];
+    rankList.push({ draftPickId: entry.pick.draftPickId, voe: entry.voe });
+    rankBySeason.set(entry.pick.seasonId, rankList);
+    const posKey = `${entry.pick.seasonId}|${entry.pick.position}`;
+    const voes = voeBySeasonPosition.get(posKey) ?? [];
+    voes.push(entry.voe);
+    voeBySeasonPosition.set(posKey, voes);
   }
   const rankByPickId = new Map<string, number>();
   for (const list of rankBySeason.values()) {
     list.sort((a, b) => b.voe - a.voe);
     list.forEach((entry, idx) => rankByPickId.set(entry.draftPickId, idx + 1));
   }
+  for (const voes of voeBySeasonPosition.values()) voes.sort((a, b) => a - b);
 
-  return withVoe.map(({ pick, expectedPoints, voe }) => ({
-    draftPickId: pick.draftPickId,
-    expectedPoints,
-    voe,
-    regradeGrade: voe != null ? bandFor(voe, REGRADE_BANDS) : null,
-    regradeRank: rankByPickId.get(pick.draftPickId) ?? null,
-  }));
+  return graded.map(({ pick, expectedPoints, voe }) => {
+    const percentile =
+      voe != null && pick.position != null
+        ? endpointPercentile(
+            voeBySeasonPosition.get(`${pick.seasonId}|${pick.position}`) ?? [voe],
+            voe,
+          )
+        : null;
+    return {
+      draftPickId: pick.draftPickId,
+      expectedPoints,
+      voe,
+      regradeGrade: percentile != null ? bandFor(percentile, PERCENTILE_BANDS) : null,
+      regradeRank: rankByPickId.get(pick.draftPickId) ?? null,
+    };
+  });
 }
 
 /**
@@ -215,7 +329,7 @@ export function computeDraftNightGrade(picks: GradablePick[]): DraftNightResult[
     return {
       draftPickId: pick.draftPickId,
       reachValue,
-      draftNightGrade: bandFor(percentile, DRAFT_NIGHT_PERCENTILE_BANDS),
+      draftNightGrade: bandFor(percentile, PERCENTILE_BANDS),
     };
   });
 }
@@ -232,4 +346,19 @@ function percentileRank(sorted: number[], value: number): number {
     else if (v === value) equal += 1;
   }
   return (below + equal / 2) / sorted.length;
+}
+
+/** Endpoint-inclusive percentile: the smallest value maps to 0 and the
+ * largest to 1, so even a small pool (e.g. ~10 kickers in a season)
+ * reaches both F and A+. Ties share their average rank. `sorted` must
+ * already be ascending. */
+function endpointPercentile(sorted: number[], value: number): number {
+  if (sorted.length <= 1) return 0.5;
+  let below = 0;
+  let equal = 0;
+  for (const v of sorted) {
+    if (v < value) below += 1;
+    else if (v === value) equal += 1;
+  }
+  return (below + (equal - 1) / 2) / (sorted.length - 1);
 }

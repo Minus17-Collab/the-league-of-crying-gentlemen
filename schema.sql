@@ -282,7 +282,7 @@ create table record_results (
 -- season/pick — these are derived data, not source of truth.
 
 -- Draft Night Grade (curved, computed at pick time using ADP) and
--- End-of-Season Regrade (uncurved, VOE-based) share a row per pick;
+-- End-of-Season Regrade (curved, VOE-based) share a row per pick;
 -- the regrade columns are null until the season is complete.
 create table draft_pick_grades (
   id                  uuid primary key default gen_random_uuid(),
@@ -291,9 +291,9 @@ create table draft_pick_grades (
   reach_value         numeric(6,1),          -- pick_overall - adp_at_pick
   draft_night_grade   text,                  -- 'A+'..'F', curved within draft class
   season_points       numeric(8,2),          -- actual full-season points, this league's scoring
-  expected_points     numeric(8,2),          -- from pooled pick-slot decay curve
+  expected_points     numeric(8,2),          -- from per-position draft-slot curve, season-scaled
   voe                 numeric(8,2),          -- season_points - expected_points
-  regrade_grade       text,                  -- 'A+'..'F', fixed VOE bands, not curved
+  regrade_grade       text,                  -- 'A+'..'F', percentile of voe within season + position
   regrade_rank        int,                   -- rank within season by VOE
   computed_at         timestamptz not null default now(),
   unique (draft_pick_id)
