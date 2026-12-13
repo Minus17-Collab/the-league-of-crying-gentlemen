@@ -288,6 +288,16 @@ gameplay data if the check fails. To recover:
 3. Re-trigger the sync manually (Actions tab → "ESPN sync" →
    Run workflow) or wait for the next scheduled run.
 
+## Database backups
+
+Supabase's free plan keeps no restorable backups, so the owner's PC dumps
+the `public` schema nightly into `Documents\crying-gents-backups` (already
+synced to OneDrive) as `league_<date>_<time>.dump` plus a row-counts CSV.
+A Windows Task Scheduler job runs `scripts/backup/backup-db.ps1` daily;
+`scripts/backup/install-backup-task.ps1` sets it up. Run
+`scripts/backup/restore-test.ps1` monthly and before risky schema changes.
+Setup, retention and real-recovery steps: `scripts/backup/README.md`.
+
 ## Commands reference
 
 See `AGENTS.md` "Commands" for the full list (`pnpm dev`, `pnpm build`,
