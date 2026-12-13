@@ -182,6 +182,7 @@ scoring rules, and awards.
 Do not start Phase 5 until Phases 0–4 are running in production for a full
 season. Each item below is a multi-session project.
 
+- **5.0** (not gated by the Phase 5 rule above) Decide on Supabase Pro (daily backups) before the 2027 season, when Supabase becomes the system of record. Local backups (scripts/backup/) keep running either way.
 - **5.1** Second stat provider (Sleeper or Tank01) behind the same interface, with a provider-parity test comparing both against a known week.
 - **5.2** Roster management: add/drop, lineup setting, position eligibility validation, kickoff lock.
 - **5.3** Waivers: rolling priority or FAAB, scheduled batch processing, tiebreaks.
