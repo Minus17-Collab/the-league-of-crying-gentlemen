@@ -15,11 +15,11 @@ import { z } from "zod";
 
 const publicEnvSchema = z.object({
   NEXT_PUBLIC_SUPABASE_URL: z
-    .string({ required_error: "NEXT_PUBLIC_SUPABASE_URL is not set" })
+    .string({ error: "NEXT_PUBLIC_SUPABASE_URL is not set" })
     .refine((v) => v !== "", 'NEXT_PUBLIC_SUPABASE_URL is empty (a missing Actions variable expands to "")')
     .refine((v) => v === "" || z.string().url().safeParse(v).success, "NEXT_PUBLIC_SUPABASE_URL is not a valid URL"),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z
-    .string({ required_error: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" })
+    .string({ error: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" })
     .min(20, "NEXT_PUBLIC_SUPABASE_ANON_KEY is empty or too short to be a real key"),
 });
 
@@ -43,7 +43,7 @@ export function getPublicEnv(): PublicEnv {
 }
 
 const serviceRoleKeySchema = z
-  .string({ required_error: "SUPABASE_SERVICE_ROLE_KEY is not set" })
+  .string({ error: "SUPABASE_SERVICE_ROLE_KEY is not set" })
   .min(20, "SUPABASE_SERVICE_ROLE_KEY is empty or too short to be a real key");
 
 /** Server-only service-role key, validated. */
