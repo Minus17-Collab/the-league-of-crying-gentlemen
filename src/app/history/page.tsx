@@ -10,6 +10,7 @@ import {
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { SeasonStatusPill, FOUNDING_SEASON, type SeasonStatus } from "@/components/SeasonHeader";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+import { sortStandings } from "@/lib/home/thisSeason";
 
 export const metadata: Metadata = {
   title: "Season History",
@@ -21,14 +22,10 @@ function record(t: TeamSeasonRecord): string {
   return `${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ""}`;
 }
 
-function winPct(t: TeamSeasonRecord): number {
-  const games = t.wins + t.losses + t.ties;
-  return games === 0 ? 0 : (t.wins + t.ties / 2) / games;
-}
-
-/** Best regular-season record, points for as the tiebreak. */
+/** Best regular-season record, points for as the tiebreak (the shared
+ * standings order in lib/home/thisSeason). */
 function bestRecord(standings: TeamSeasonRecord[]): TeamSeasonRecord | undefined {
-  return [...standings].sort((a, b) => winPct(b) - winPct(a) || b.pointsFor - a.pointsFor)[0];
+  return sortStandings(standings)[0];
 }
 
 function mostPoints(standings: TeamSeasonRecord[]): TeamSeasonRecord | undefined {

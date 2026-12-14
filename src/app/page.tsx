@@ -5,27 +5,29 @@ import {
   getManagers,
   getChampions,
   getMostRecentCompletedSeason,
+  getCurrentSeasonSnapshot,
 } from "@/lib/data/league";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { ChampionshipBanners } from "@/components/ChampionshipBanners";
+import { ThisSeason } from "@/components/home/ThisSeason";
+import { ManagerStrip } from "@/components/home/ManagerStrip";
 import { TrophyBadge } from "@/components/TrophyBadge";
-import { AccoladeBadges } from "@/components/AccoladeBadges";
-import { countsFor, getAccolades } from "@/lib/data/accolades";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export default async function Home() {
-  // "Top finishers" is final-standings framing (#1/#2/#3), which is
-  // meaningless mid-season -- use the newest *completed* (is_locked)
-  // season, not just the newest season row, so this section
-  // automatically stops pointing at a live, still-changing season and
-  // resumes pointing at real final standings once that season locks.
-  const latestCompletedSeason = await getMostRecentCompletedSeason();
-  const [standings, managers, champions, accolades] = await Promise.all([
-    latestCompletedSeason ? getStandings(latestCompletedSeason) : Promise.resolve([]),
+  const [snapshot, latestCompletedSeason, managers, champions] = await Promise.all([
+    getCurrentSeasonSnapshot(),
+    getMostRecentCompletedSeason(),
     getManagers(),
     getChampions(),
-    getAccolades(),
   ]);
+  // "Top finishers" is final-standings framing (#1/#2/#3), which is
+  // meaningless mid-season -- it renders only in the off-season (no live
+  // snapshot), pointing at the newest *completed* (is_locked) season.
+  const standings =
+    snapshot == null && latestCompletedSeason != null
+      ? await getStandings(latestCompletedSeason)
+      : [];
   const latestStandings = standings.slice(0, 3);
   const activeManagers = managers.filter(
     (m) => m.inferredRetiredAfterSeason === null
@@ -34,9 +36,6 @@ export default async function Home() {
   const reigningChampionManager = reigningChampion
     ? activeManagers.find((m) => m.franchiseId === reigningChampion.franchiseId)
     : undefined;
-  const otherManagers = reigningChampionManager
-    ? activeManagers.filter((m) => m.franchiseId !== reigningChampionManager.franchiseId)
-    : activeManagers;
 
   const championshipCounts = new Map<string, number>();
   for (const c of champions) {
@@ -44,7 +43,7 @@ export default async function Home() {
   }
 
   return (
-    <div className="flex flex-col gap-12">
+    <div className="flex flex-col gap-8 sm:gap-12">
       <section className="flex flex-col items-center gap-3 text-center">
         <h1 className="sr-only">The League of Crying Gentlemen</h1>
         <Image
@@ -52,27 +51,30 @@ export default async function Home() {
           alt="The League of Crying Gentlemen logo"
           width={416}
           height={416}
-          className="h-auto w-[280px] sm:w-[333px]"
+          className="h-auto w-[200px] sm:w-[280px]"
           priority
         />
       </section>
 
       {reigningChampion && reigningChampionManager && (
-        <section className="flex flex-col items-center gap-4 rounded-lg border-2 border-gold-300 bg-gradient-to-b from-gold-500/25 via-gold-500/5 to-transparent px-6 py-10">
-          <span className="font-heading text-sm tracking-[0.3em] text-gold-300">
-            {reigningChampion.year} CHAMPION
-          </span>
+        <section
+          data-testid="champion-hero"
+          className="flex justify-center rounded-lg border-2 border-gold-300 bg-gradient-to-b from-gold-500/25 via-gold-500/5 to-transparent px-4 py-5 sm:px-6 sm:py-6"
+        >
           <Link
             href={`/managers/${reigningChampionManager.franchiseId}`}
-            className="group flex flex-col items-center gap-4"
+            className="group flex items-center gap-4 text-left sm:gap-5"
           >
             <ManagerPhoto
               src={managerPhotoSrc(reigningChampionManager.name)}
               alt={reigningChampionManager.name}
               initials={managerInitials(reigningChampionManager.name)}
             />
-            <div className="flex flex-col items-center gap-1">
-              <span className="font-heading text-2xl tracking-wide capitalize text-gold-200">
+            <div className="flex min-w-0 flex-col items-start gap-1">
+              <span className="font-heading text-xs tracking-[0.3em] text-gold-300 sm:text-sm">
+                {reigningChampion.year} CHAMPION
+              </span>
+              <span className="font-heading text-xl tracking-wide capitalize text-gold-200 sm:text-2xl">
                 {reigningChampion.teamName.trim()}
               </span>
               <span className="rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-4 py-1 text-center text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
@@ -82,6 +84,8 @@ export default async function Home() {
           </Link>
         </section>
       )}
+
+      {snapshot && <ThisSeason snapshot={snapshot} />}
 
       {champions.length > 0 && (
         <section className="flex flex-col items-center gap-4">
@@ -102,29 +106,18 @@ export default async function Home() {
             All managers
           </Link>
         </div>
-        <div className="flex flex-wrap justify-center gap-6">
-          {otherManagers.map((manager) => (
-            <Link
-              key={manager.franchiseId}
-              href={`/managers/${manager.franchiseId}`}
-              className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
-            >
-              <ManagerPhoto
-                src={managerPhotoSrc(manager.name)}
-                alt={manager.name}
-                initials={managerInitials(manager.name)}
-              />
-              <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-center text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
-                {manager.name}
-              </span>
-              <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} size="sm" />
-            </Link>
-          ))}
-        </div>
+        <ManagerStrip
+          managers={[...activeManagers].sort(
+            (a, b) =>
+              Number(b.franchiseId === reigningChampion?.franchiseId) -
+              Number(a.franchiseId === reigningChampion?.franchiseId),
+          )}
+          reigningChampionFranchiseId={reigningChampion?.franchiseId}
+        />
       </section>
 
-      {latestCompletedSeason && latestStandings.length > 0 && (
-        <section className="flex flex-col gap-3">
+      {snapshot == null && latestCompletedSeason && latestStandings.length > 0 && (
+        <section data-testid="top-finishers" className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="font-subheading text-lg text-gold-400">{latestCompletedSeason} top finishers</h2>
             <Link
