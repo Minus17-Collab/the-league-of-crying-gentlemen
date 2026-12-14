@@ -11,12 +11,12 @@ export function ChampionshipBanners({ champions }: { champions: SeasonChampion[]
   const oldestFirst = [...champions].sort((a, b) => a.year - b.year);
 
   return (
-    <div className="flex flex-wrap justify-center gap-3">
+    <div data-testid="championship-banners" className="flex flex-wrap justify-center gap-3">
       {oldestFirst.map((champion) => (
         <Link
           key={champion.year}
           href={`/managers/${champion.franchiseId}`}
-          className="group flex w-28 flex-col items-center gap-1 rounded-t-md border-x border-t-4 border-gold-500 bg-gradient-to-b from-burgundy-800 to-burgundy-900 px-3 py-4 text-center shadow-md transition hover:border-amber hover:from-burgundy-700"
+          className="group flex w-[calc((100%-1.5rem)/3)] max-w-28 flex-col items-center gap-1 rounded-t-md border-x border-t-4 border-gold-500 bg-gradient-to-b from-burgundy-800 to-burgundy-900 px-3 py-4 text-center shadow-md transition hover:border-amber hover:from-burgundy-700"
         >
           <span className="font-heading text-lg tracking-wide text-gold-300">{champion.year}</span>
           <span className="text-xs font-medium capitalize text-ivory group-hover:text-amber">
