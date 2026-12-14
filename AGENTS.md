@@ -142,6 +142,7 @@ edited later — rules are season-scoped for exactly this reason.
 - Money/points: `numeric` in Postgres, `number` in TS, always round for display
   only, never in storage.
 - Dates stored UTC, displayed in US Eastern (NFL scheduling default).
+- Motion: no animation libraries; use observeInViewOnce + CSS under prefers-reduced-motion: no-preference; final state must render without JS.
 
 ## When requirements are ambiguous
 

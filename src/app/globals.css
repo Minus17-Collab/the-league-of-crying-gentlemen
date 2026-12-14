@@ -129,6 +129,22 @@ body {
   }
 }
 
+/* Motion: foil sheen (FX1). Idle state shows nothing; the band is parked off the card. */
+.foil { position: relative; isolation: isolate; overflow: hidden; }
+.foil::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(115deg, transparent 38%, rgb(232 218 185 / 0.55) 45%,
+    rgb(243 233 210 / 0.75) 50%, rgb(232 184 109 / 0.55) 55%, transparent 62%);
+  background-size: 250% 100%; background-position: 120% 0;
+  mix-blend-mode: color-dodge; opacity: 0.35;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-inview] .foil::after { animation: foil-sweep-once 1.4s ease-in-out var(--foil-delay, 0ms) 1; }
+  .foil:hover::after, .foil:focus-visible::after { animation: foil-sweep 1.2s ease-in-out 1; }
+}
+@keyframes foil-sweep-once { from { background-position: 120% 0; } to { background-position: -20% 0; } }
+@keyframes foil-sweep { from { background-position: 120% 0; } to { background-position: -20% 0; } }
+
 /* Respect user motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *,

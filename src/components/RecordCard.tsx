@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { CountUp } from "@/components/motion/CountUp";
 import type { LeaderboardRowDisplay, RecordHolderDisplay } from "@/lib/data/records";
 import { formatContextNumber, formatRecordValue } from "@/lib/records/format";
 
@@ -233,7 +234,7 @@ export function RecordCard({
         <div className="flex items-baseline justify-between gap-3">
           <h3 className="font-subheading text-lg text-ivory">{title}</h3>
           <span className={`text-2xl font-semibold tabular-nums ${shame ? "text-burgundy-100" : "text-gold-300"}`}>
-            {value}
+            <CountUp value={value} />
           </span>
         </div>
       </div>

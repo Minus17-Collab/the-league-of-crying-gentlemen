@@ -15,6 +15,7 @@ import { getAwards, getChampions } from "@/lib/data/league";
 import { getComputedRecords, getDrafterRecords, getSingleGameRecords, type ComputedRecordEntry } from "@/lib/data/records";
 import { getAccolades } from "@/lib/data/accolades";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+import { Reveal } from "@/components/motion/Reveal";
 
 export const metadata: Metadata = {
   title: "Hall of Fame",
@@ -208,12 +209,13 @@ export default async function HallOfFame() {
         {champions.length === 0 ? (
           <p className="text-sm text-ivory/75">No champions recorded yet.</p>
         ) : (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {champions.map((c) => (
+          <Reveal className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {champions.map((c, i) => (
               <Link
                 key={c.year}
                 href={`/managers/${c.franchiseId}`}
-                className="champion-card group flex items-center gap-4 rounded-xl border-2 border-gold-400/60 bg-gradient-to-br from-gold-500/20 via-burgundy-900/40 to-charcoal-800 p-5 shadow-lg shadow-black/30 transition hover:-translate-y-0.5 hover:border-gold-300"
+                className="champion-card foil group flex items-center gap-4 rounded-xl border-2 border-gold-400/60 bg-gradient-to-br from-gold-500/20 via-burgundy-900/40 to-charcoal-800 p-5 shadow-lg shadow-black/30 transition hover:-translate-y-0.5 hover:border-gold-300"
+                style={{ "--foil-delay": `${i * 150}ms` } as React.CSSProperties}
               >
                 <ManagerPhoto
                   src={managerPhotoSrc(c.managerName)}
@@ -228,7 +230,7 @@ export default async function HallOfFame() {
                 </div>
               </Link>
             ))}
-          </div>
+          </Reveal>
         )}
       </section>
 
