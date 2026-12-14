@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import { ScrollTable } from "@/components/ScrollTable";
 import type { TeamSeasonRecord } from "@/lib/data/league";
+import { sortStandings, winPct } from "@/lib/home/thisSeason";
 
 type SortKey = "finalRank" | "name" | "managerName" | "record" | "pointsFor" | "pointsAgainst" | "playoffSeed";
 
@@ -39,23 +40,13 @@ const MEDAL: Record<number, { icon: string; label: string; row: string; stickyCe
   },
 };
 
-function winPct(w: number, l: number, t: number): number {
-  const total = w + l + t;
-  if (total === 0) return 0;
-  return (w + t * 0.5) / total;
-}
-
 export function SortableStandings({ standings, isFinal = false, playoffTeamIds }: Props) {
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "finalRank", asc: true });
 
   // Until a season is final ESPN has no final rank, so rank teams by
   // record, then points for, the same order the league table uses.
   const liveRank = useMemo(() => {
-    const order = [...standings].sort(
-      (a, b) =>
-        winPct(b.wins, b.losses, b.ties) - winPct(a.wins, a.losses, a.ties) ||
-        b.pointsFor - a.pointsFor,
-    );
+    const order = sortStandings(standings);
     return new Map(order.map((t, i) => [t.teamId, i + 1]));
   }, [standings]);
   const rankOf = (t: TeamSeasonRecord): number | null => t.finalRank ?? liveRank.get(t.teamId) ?? null;

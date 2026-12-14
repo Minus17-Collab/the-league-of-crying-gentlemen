@@ -16,6 +16,7 @@
 import { createClient } from "@/lib/supabase/public";
 import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 import { careerTotals, isWinnersBracketWin, pickFavorites, type CareerTotals } from "@/lib/managers/summary";
+import { currentWeek, playoffRoundLabel, seasonPhase, weekStatus } from "@/lib/home/thisSeason";
 import { undraftedGems, type GemEntry, type UndraftedGems } from "@/lib/draft/summary";
 
 export interface Manager {
@@ -197,6 +198,166 @@ export async function getMostRecentCompletedSeason(): Promise<number | null> {
     .maybeSingle();
   if (error) throw error;
   return data?.year ?? null;
+}
+
+export interface CurrentSeasonMatchup {
+  homeTeamId: string;
+  awayTeamId: string;
+  homeFranchiseId: string;
+  awayFranchiseId: string;
+  homeManager: string;
+  awayManager: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number | null;
+  awayScore: number | null;
+  isFinal: boolean;
+}
+
+export interface CurrentSeasonSnapshot {
+  year: number;
+  /** The featured week (see `currentWeek` in lib/home/thisSeason). */
+  week: number;
+  /** Whether the featured week is a playoff week (past regular_weeks). */
+  status: "regular" | "playoffs";
+  /** "Playoffs, round 1" / "Semifinals" / "Championship"; null in-season. */
+  roundLabel: string | null;
+  regularWeeks: number;
+  playoffTeams: number;
+  /** The featured week's games: all of them in the regular season,
+   * winners-bracket games only in playoff weeks. */
+  matchups: CurrentSeasonMatchup[];
+  /** Live-order standings (see `sortStandings` in lib/home/thisSeason). */
+  standings: TeamSeasonRecord[];
+  /** Every winners-bracket game so far (alive/eliminated lists); empty
+   * during the regular season. */
+  winnersBracket: PlayoffMatchup[];
+  /** The week the Card A recap link should open: the featured week once
+   * it is all final, else the previous week when that one is final. */
+  recapWeek: number | null;
+  /** Last successful ESPN sync; callers fall back to build time. */
+  lastSyncAt: Date | null;
+}
+
+/** Everything the home page's "This season" section needs for the newest
+ * season, or null when the section should not render at all: no season
+ * rows, the newest season is locked, or it is a placeholder row with no
+ * teams/matchups yet (the row created for the next year at lock time,
+ * P4c). Read-only; reuses getStandings / getPlayoffBracket /
+ * getLastSuccessfulSyncAt. */
+export async function getCurrentSeasonSnapshot(): Promise<CurrentSeasonSnapshot | null> {
+  const supabase = createClient();
+  const { data: season, error: seasonErr } = await supabase
+    .from("seasons")
+    .select("id, year, is_locked, regular_weeks, playoff_teams")
+    .order("year", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (seasonErr) throw seasonErr;
+  if (!season) return null;
+
+  // A season holds ~5 matchups x 17 weeks per 10 teams -- far under the
+  // 1,000-row cap, so no fetchAllRows needed here (I-02).
+  const [{ data: teams, error: teamsErr }, { data: matchups, error: matchupsErr }] =
+    await Promise.all([
+      supabase.from("teams").select("id, franchise_id, name").eq("season_id", season.id),
+      supabase
+        .from("matchups")
+        .select(
+          "week, home_team_id, away_team_id, home_score, away_score, is_final, playoff_bracket",
+        )
+        .eq("season_id", season.id)
+        .order("week")
+        .order("id"),
+    ]);
+  if (teamsErr) throw teamsErr;
+  if (matchupsErr) throw matchupsErr;
+
+  if (
+    seasonPhase({
+      isLocked: season.is_locked,
+      teamCount: (teams ?? []).length,
+      matchupCount: (matchups ?? []).length,
+    }) === "off"
+  ) {
+    return null;
+  }
+
+  const week = currentWeek(
+    (matchups ?? []).map((m) => ({ week: m.week, isFinal: m.is_final })),
+  );
+  if (week == null) return null;
+
+  const franchiseIds = [...new Set((teams ?? []).map((t) => t.franchise_id))];
+  const { data: franchises, error: franchisesErr } = await supabase
+    .from("franchises")
+    .select("id, display_name")
+    .in("id", franchiseIds.length > 0 ? franchiseIds : [""]);
+  if (franchisesErr) throw franchisesErr;
+  const nameByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.display_name]));
+  const teamById = new Map((teams ?? []).map((t) => [t.id, t]));
+
+  const roundLabel = playoffRoundLabel(week, season.regular_weeks, season.playoff_teams);
+  const status: CurrentSeasonSnapshot["status"] = roundLabel == null ? "regular" : "playoffs";
+
+  const weekMatchups: CurrentSeasonMatchup[] = (matchups ?? [])
+    .filter(
+      (m) => m.week === week && (status === "regular" || m.playoff_bracket === "winners"),
+    )
+    .map((m) => {
+      const home = teamById.get(m.home_team_id);
+      const away = teamById.get(m.away_team_id);
+      if (!home || !away) return null;
+      return {
+        homeTeamId: home.id,
+        awayTeamId: away.id,
+        homeFranchiseId: home.franchise_id,
+        awayFranchiseId: away.franchise_id,
+        homeManager: nameByFranchiseId.get(home.franchise_id) ?? "Unknown",
+        awayManager: nameByFranchiseId.get(away.franchise_id) ?? "Unknown",
+        homeTeam: home.name,
+        awayTeam: away.name,
+        homeScore: m.home_score,
+        awayScore: m.away_score,
+        isFinal: m.is_final,
+      };
+    })
+    .filter((m): m is CurrentSeasonMatchup => m !== null);
+
+  // Recap link: the featured week once it is all final, otherwise the
+  // previous week when that one is final (e.g. "Week 13 recap" while
+  // week 14 is live).
+  const scoresOf = (w: number) =>
+    (matchups ?? [])
+      .filter((m) => m.week === w)
+      .map((m) => ({ homeScore: m.home_score, awayScore: m.away_score, isFinal: m.is_final }));
+  const prevWeekRows = scoresOf(week - 1);
+  const recapWeek =
+    weekStatus(scoresOf(week)) === "final"
+      ? week
+      : prevWeekRows.length > 0 && weekStatus(prevWeekRows) === "final"
+        ? week - 1
+        : null;
+
+  const [standings, bracket, lastSyncAt] = await Promise.all([
+    getStandings(season.year),
+    getPlayoffBracket(season.year),
+    getLastSuccessfulSyncAt(),
+  ]);
+
+  return {
+    year: season.year,
+    week,
+    status,
+    roundLabel,
+    regularWeeks: season.regular_weeks,
+    playoffTeams: season.playoff_teams,
+    matchups: weekMatchups,
+    standings,
+    winnersBracket: status === "playoffs" ? bracket.winners : [],
+    recapWeek,
+    lastSyncAt,
+  };
 }
 
 export async function getManagers(): Promise<Manager[]> {
