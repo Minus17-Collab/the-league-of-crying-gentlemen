@@ -15,6 +15,7 @@ import { SortableStandings } from "@/components/SortableStandings";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { SeasonHeader, formatChips, FOUNDING_SEASON, type SeasonStatus } from "@/components/SeasonHeader";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+import { Reveal } from "@/components/motion/Reveal";
 
 export async function generateStaticParams() {
   const seasons = await getSeasons();
@@ -204,38 +205,40 @@ export default async function SeasonHistory({
       <SeasonHeader year={year} seasons={seasons} status={status} chips={formatChips(format)} />
 
       {champion && (
-        <section
-          aria-label={`${year} champion`}
-          className="champion-hero grid gap-6 rounded-xl border-2 border-gold-400/70 bg-gradient-to-br from-gold-500/25 via-burgundy-900/40 to-charcoal-800 p-6 shadow-xl shadow-black/30 md:grid-cols-[1fr_minmax(0,20rem)] md:items-center"
-        >
-          <div className="flex items-center gap-5">
-            <ManagerPhoto
-              src={managerPhotoSrc(champion.managerName)}
-              alt={champion.managerName}
-              initials={managerInitials(champion.managerName)}
-            />
-            <div className="min-w-0" data-tap-exempt>
-              <div className="font-heading text-xs tracking-[0.3em] text-gold-300">{year} CHAMPION</div>
-              <div className="mt-1 font-heading text-3xl text-gold-200">{champion.name.trim()}</div>
-              <Link
-                href={`/managers/${champion.franchiseId}`}
-                className="mt-1 inline-block font-script text-2xl text-amber hover:text-gold-200"
-              >
-                {champion.managerName}
-              </Link>
-              {titleWinner?.score != null && titleLoser?.score != null && (
-                <p className="mt-2 text-sm text-ivory/75">
-                  Beat {titleLoser.managerName}{" "}
-                  <span className="tabular-nums text-ivory">
-                    {titleWinner.score.toFixed(1)}–{titleLoser.score.toFixed(1)}
-                  </span>{" "}
-                  in the final.
-                </p>
-              )}
+        <Reveal>
+          <section
+            aria-label={`${year} champion`}
+            className="champion-hero foil grid gap-6 rounded-xl border-2 border-gold-400/70 bg-gradient-to-br from-gold-500/25 via-burgundy-900/40 to-charcoal-800 p-6 shadow-xl shadow-black/30 md:grid-cols-[1fr_minmax(0,20rem)] md:items-center"
+          >
+            <div className="flex items-center gap-5">
+              <ManagerPhoto
+                src={managerPhotoSrc(champion.managerName)}
+                alt={champion.managerName}
+                initials={managerInitials(champion.managerName)}
+              />
+              <div className="min-w-0" data-tap-exempt>
+                <div className="font-heading text-xs tracking-[0.3em] text-gold-300">{year} CHAMPION</div>
+                <div className="mt-1 font-heading text-3xl text-gold-200">{champion.name.trim()}</div>
+                <Link
+                  href={`/managers/${champion.franchiseId}`}
+                  className="mt-1 inline-block font-script text-2xl text-amber hover:text-gold-200"
+                >
+                  {champion.managerName}
+                </Link>
+                {titleWinner?.score != null && titleLoser?.score != null && (
+                  <p className="mt-2 text-sm text-ivory/75">
+                    Beat {titleLoser.managerName}{" "}
+                    <span className="tabular-nums text-ivory">
+                      {titleWinner.score.toFixed(1)}–{titleLoser.score.toFixed(1)}
+                    </span>{" "}
+                    in the final.
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-          <Podium standings={standings} />
-        </section>
+            <Podium standings={standings} />
+          </section>
+        </Reveal>
       )}
 
       <nav aria-label="On this page" className="jump-links -mt-4 flex flex-wrap gap-2">

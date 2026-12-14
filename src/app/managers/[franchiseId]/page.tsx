@@ -14,6 +14,7 @@ import {
 } from "@/lib/data/league";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 import { AccoladeBadges } from "@/components/AccoladeBadges";
+import { CountUp } from "@/components/motion/CountUp";
 import { countsFor, getAccolades } from "@/lib/data/accolades";
 import { formatRecord, ordinal, rivalryHighlights } from "@/lib/managers/summary";
 
@@ -364,7 +365,9 @@ function HeroStat({ label, value }: { label: string; value: string }) {
   return (
     <div data-testid="hero-stat">
       <div className="text-[11px] uppercase tracking-widest text-gold-400">{label}</div>
-      <div className="text-2xl font-semibold tabular-nums text-ivory">{value}</div>
+      <div className="text-2xl font-semibold tabular-nums text-ivory">
+        <CountUp value={value} />
+      </div>
     </div>
   );
 }
@@ -393,7 +396,9 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
       className="min-w-0 w-[calc(50%-0.5rem)] sm:w-[calc(33.333%-0.667rem)] rounded-xl border border-gold-500/25 bg-gradient-to-br from-burgundy-800/60 via-charcoal-700 to-charcoal-800 p-4 shadow-lg shadow-black/20"
     >
       <div className="text-[11px] uppercase tracking-widest text-gold-400">{label}</div>
-      <div className="break-words text-xl font-semibold tabular-nums text-ivory">{value}</div>
+      <div className="break-words text-xl font-semibold tabular-nums text-ivory">
+        <CountUp value={value} />
+      </div>
       {sub && <div className="text-xs text-ivory/60">{sub}</div>}
     </div>
   );

@@ -25,7 +25,7 @@ export function AccoladeBadges({
             className={`inline-flex items-center gap-1.5 rounded-full border font-semibold tabular-nums ${pad} ${
               a.shame
                 ? "border-burgundy-400/40 bg-burgundy-600/25 text-burgundy-100"
-                : "border-gold-500/40 bg-gold-500/15 text-gold-200"
+                : "foil border-gold-500/40 bg-gold-500/15 text-gold-200"
             }`}
           >
             <span aria-hidden="true">{a.icon}</span>
