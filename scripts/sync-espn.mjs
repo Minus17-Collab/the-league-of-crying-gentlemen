@@ -52,6 +52,7 @@ import {
   buildTransactionRows,
   championshipWeek,
   classifyLeaguePresence,
+  classifyPlayoff,
   dryRunFetch,
   flagChampionship,
   getTeams,
@@ -329,22 +330,8 @@ function unwrapHistory(raw) {
   return raw;
 }
 
-function mapPlayoffTier(tierType) {
-  switch (tierType) {
-    case "WINNERS_BRACKET":
-    case "WINNERS_BRACKET_CHAMPIONSHIP":
-      return "winners";
-    case "WINNERS_CONSOLATION_LADDER":
-      return "winners_consolation";
-    case "LOSERS_CONSOLATION_LADDER":
-      return "losers_consolation";
-    default:
-      return null;
-  }
-}
-
-function getMatchups(league, champWeek) {
-  const out = (league.schedule ?? [])
+function getMatchups(league, champWeek, regularWeeks) {
+  const tagged = (league.schedule ?? [])
     .filter((m) => m.home?.teamId !== undefined && m.away?.teamId !== undefined)
     .map((m) => ({
       week: m.matchupPeriodId,
@@ -352,12 +339,12 @@ function getMatchups(league, champWeek) {
       awayExternalTeamId: String(m.away.teamId),
       homeScore: m.home.totalPoints ?? null,
       awayScore: m.away.totalPoints ?? null,
-      playoffBracket: mapPlayoffTier(m.playoffTierType),
-      isPlayoff: mapPlayoffTier(m.playoffTierType) !== null,
+      playoffTierType: m.playoffTierType,
       isFinal: m.winner !== undefined && m.winner !== "UNDECIDED",
     }));
 
-  return flagChampionship(out, champWeek);
+  const { matchups, untaggedWeeks } = classifyPlayoff(tagged, { regularWeeks });
+  return { matchups: flagChampionship(matchups, champWeek), untaggedWeeks };
 }
 
 function fmtIso() {
@@ -906,12 +893,24 @@ async function logRun({ status, scope, seasonId, week, message, startedAt }) {
 // Fetch, normalize, and write the season's teams plus the target weeks'
 // matchups, then refresh team records. Returns the matchup count and the
 // external-team-id -> teams.id map that downstream steps need.
-async function syncMatchupsAndTeams(seasonId, year, weeks, champWeek) {
-  const league = unwrapHistory(await espn(year, ["mTeam", "mMatchup"], false));
+async function syncMatchupsAndTeams(seasonId, year, weeks, champWeek, regularWeeks) {
+  // mMatchup alone omits schedule[].playoffTierType; mMatchupScore carries it (PO1).
+  const league = unwrapHistory(await espn(year, ["mTeam", "mMatchup", "mMatchupScore"], false));
   await archive(year, "team-matchup", league);
 
   const normalizedTeams = getTeams(league);
-  const normalizedMatchups = getMatchups(league, champWeek);
+  const { matchups: normalizedMatchups, untaggedWeeks } = getMatchups(
+    league,
+    champWeek,
+    regularWeeks,
+  );
+  // An untagged playoff week is still written — is_playoff true, bracket
+  // null — but it means ESPN gave no tier for a week this season needs
+  // one for, so main() also marks the run partial via playoff_tiers.
+  const untaggedTargetWeeks = untaggedWeeks.filter((w) => weeks.includes(w));
+  for (const w of untaggedTargetWeeks) {
+    console.warn(`WARN: ESPN gave no playoff tier for week ${w}`);
+  }
 
   // Resolve franchises by ESPN owner GUID. A team with no matching franchise is a hard error.
   const { data: franchises, error: franchisesErr } = await supabase
@@ -1024,7 +1023,12 @@ async function syncMatchupsAndTeams(seasonId, year, weeks, champWeek) {
   logWrite(
     `${syncedTeams.length} teams and ${matchupInserts.length} matchups for weeks ${weeks.join(", ")}`,
   );
-  return { count: matchupInserts.length, teamCount: syncedTeams.length, teamIdByExternal };
+  return {
+    count: matchupInserts.length,
+    teamCount: syncedTeams.length,
+    teamIdByExternal,
+    untaggedWeeks: untaggedTargetWeeks,
+  };
 }
 
 async function main() {
@@ -1129,10 +1133,12 @@ async function main() {
     // for the workflow's separate partial notice.
     let teamIdByExternal = new Map();
     let teamCount = 0;
+    let untaggedWeeks = [];
     const matchupsStep = await runStep("matchups", async () => {
-      const result = await syncMatchupsAndTeams(seasonId, year, weeks, champWeek);
+      const result = await syncMatchupsAndTeams(seasonId, year, weeks, champWeek, season.regular_weeks);
       teamIdByExternal = result.teamIdByExternal;
       teamCount = result.teamCount;
+      untaggedWeeks = result.untaggedWeeks;
       return result.count;
     });
     steps.push(matchupsStep);
@@ -1147,6 +1153,18 @@ async function main() {
       });
       console.error(`Matchups step failed: ${matchupsStep.error}`);
       process.exit(1);
+    }
+
+    // The matchups step stays ok — untagged weeks were still written —
+    // but a playoff week with no ESPN tier makes the run partial so the
+    // workflow's partial notice fires (PO1).
+    if (untaggedWeeks.length > 0) {
+      steps.push({
+        step: "playoff_tiers",
+        ok: false,
+        count: 0,
+        error: `ESPN gave no playoff tier for week(s) ${untaggedWeeks.join(", ")}`,
+      });
     }
 
     // --backfill-transactions widens the fetch to every week so far

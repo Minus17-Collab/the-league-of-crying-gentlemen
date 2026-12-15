@@ -107,6 +107,65 @@ export function flagChampionship(matchups, champWeek) {
 }
 
 /**
+ * Map an ESPN `playoffTierType` to our `playoff_bracket` value, or null
+ * for "NONE", an absent tier, or a tier we don't know. The tier only
+ * names the bracket — it never decides whether a week is playoff (that's
+ * classifyPlayoff's job, PO1).
+ *
+ * @param {string | undefined} tierType
+ * @returns {"winners" | "winners_consolation" | "losers_consolation" | null}
+ */
+export function mapPlayoffTier(tierType) {
+  switch (tierType) {
+    case "WINNERS_BRACKET":
+    case "WINNERS_BRACKET_CHAMPIONSHIP":
+      return "winners";
+    case "WINNERS_CONSOLATION_LADDER":
+      return "winners_consolation";
+    case "LOSERS_CONSOLATION_LADDER":
+      return "losers_consolation";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Decide `isPlayoff`/`playoffBracket` for schedule entries (PO1). Whether
+ * a week is playoff comes from the season row — week > regularWeeks —
+ * never from ESPN's tier: view=mMatchup omits `playoffTierType` entirely,
+ * which is how week 15 of 2026 was stored as five regular-season games.
+ * The tier only names the bracket; an absent or unknown tier on a playoff
+ * week yields a null bracket, collected into `untaggedWeeks` (sorted,
+ * unique) so the caller can warn and mark the run partial. A real tier on
+ * a regular-season week contradicts the season row and throws. Brackets
+ * are never inferred from playoffSeed or standings — unknown stays null.
+ *
+ * @template {{ week: number, playoffTierType?: string }} T
+ * @param {T[]} matchups
+ * @param {{ regularWeeks: number }} opts
+ * @returns {{ matchups: Array<T & { isPlayoff: boolean, playoffBracket: "winners" | "winners_consolation" | "losers_consolation" | null }>, untaggedWeeks: number[] }}
+ */
+export function classifyPlayoff(matchups, { regularWeeks }) {
+  if (!Number.isInteger(regularWeeks) || regularWeeks <= 0) {
+    throw new Error(`regularWeeks must be a positive integer, got ${regularWeeks}`);
+  }
+  const untagged = new Set();
+  const out = matchups.map((m) => {
+    const isPlayoff = m.week > regularWeeks;
+    const bracket = mapPlayoffTier(m.playoffTierType);
+    if (!isPlayoff && bracket !== null) {
+      throw new Error(
+        `ESPN tagged week ${m.week} as playoff tier ${m.playoffTierType} but the season has ${regularWeeks} regular weeks`,
+      );
+    }
+    const playoffBracket = isPlayoff ? bracket : null;
+    if (isPlayoff && playoffBracket === null) untagged.add(m.week);
+    return { ...m, isPlayoff, playoffBracket };
+  });
+  return { matchups: out, untaggedWeeks: [...untagged].sort((a, b) => a - b) };
+}
+
+/**
  * Run one sync step, converting a throw into a failed StepResult so the
  * run can continue to the next step and report honestly.
  *
