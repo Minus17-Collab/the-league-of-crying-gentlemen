@@ -170,6 +170,15 @@ test.describe("FX1 counters + foil (1280px)", () => {
     await page.goto("/history/2025");
     await expect(page.locator("section.champion-hero")).toHaveClass(/foil/);
   });
+
+  test("home championship banners are foil", async ({ page }) => {
+    await page.goto("/");
+    const banners = page.locator('[data-testid="championship-banners"] a');
+    expect(await banners.count()).toBe(3);
+    for (const banner of await banners.all()) {
+      await expect(banner).toHaveClass(/foil/);
+    }
+  });
 });
 
 test.describe("FX1 no sideways overflow (375px)", () => {
