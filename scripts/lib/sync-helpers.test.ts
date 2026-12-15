@@ -9,10 +9,12 @@ import {
   buildTransactionRows,
   championshipWeek,
   classifyLeaguePresence,
+  classifyPlayoff,
   classifyTransaction,
   dryRunFetch,
   flagChampionship,
   getTeams,
+  mapPlayoffTier,
   pickSyncSeason,
   requireTeamId,
   runStatus,
@@ -133,6 +135,101 @@ describe("flagChampionship", () => {
     const input = [game(17, "winners")];
     flagChampionship(input, 17);
     expect(input[0]).not.toHaveProperty("isChampionship");
+  });
+});
+
+describe("classifyPlayoff", () => {
+  const matchup = (week: number, playoffTierType?: string) => ({ week, playoffTierType });
+
+  it("flags a playoff week with no tier as untagged: isPlayoff true, bracket null", () => {
+    const result = classifyPlayoff([matchup(15)], { regularWeeks: 14 });
+    expect(result.matchups[0]).toMatchObject({
+      week: 15,
+      isPlayoff: true,
+      playoffBracket: null,
+    });
+    expect(result.untaggedWeeks).toEqual([15]);
+  });
+
+  it("treats an explicit NONE tier on a playoff week the same: untagged", () => {
+    const result = classifyPlayoff([matchup(15, "NONE")], { regularWeeks: 14 });
+    expect(result.matchups[0]).toMatchObject({ isPlayoff: true, playoffBracket: null });
+    expect(result.untaggedWeeks).toEqual([15]);
+  });
+
+  it.each([
+    ["WINNERS_BRACKET", "winners"],
+    ["WINNERS_BRACKET_CHAMPIONSHIP", "winners"],
+    ["WINNERS_CONSOLATION_LADDER", "winners_consolation"],
+    ["LOSERS_CONSOLATION_LADDER", "losers_consolation"],
+  ])("maps tier %s to bracket %s on a playoff week", (tier, bracket) => {
+    expect(mapPlayoffTier(tier)).toBe(bracket);
+    const result = classifyPlayoff([matchup(15, tier)], { regularWeeks: 14 });
+    expect(result.matchups[0]).toMatchObject({ isPlayoff: true, playoffBracket: bracket });
+    expect(result.untaggedWeeks).toEqual([]);
+  });
+
+  it("leaves regular-season weeks regular, tier or not", () => {
+    for (const input of [matchup(14), matchup(14, "NONE")]) {
+      const result = classifyPlayoff([input], { regularWeeks: 14 });
+      expect(result.matchups[0]).toMatchObject({ isPlayoff: false, playoffBracket: null });
+      expect(result.untaggedWeeks).toEqual([]);
+    }
+  });
+
+  it("throws when ESPN tags a regular-season week with a playoff tier", () => {
+    expect(() => classifyPlayoff([matchup(14, "WINNERS_BRACKET")], { regularWeeks: 14 })).toThrow(
+      /week 14/,
+    );
+  });
+
+  it("throws when regularWeeks is not a positive integer", () => {
+    for (const bad of [0, -1, 14.5, NaN]) {
+      expect(() => classifyPlayoff([matchup(15)], { regularWeeks: bad })).toThrow(/regularWeeks/);
+    }
+  });
+
+  it("reports untagged weeks sorted and unique", () => {
+    const result = classifyPlayoff([matchup(17), matchup(15), matchup(17)], { regularWeeks: 14 });
+    expect(result.untaggedWeeks).toEqual([15, 17]);
+  });
+
+  it("replays 2025: rebuilt tiers reproduce every stored isPlayoff/playoffBracket", () => {
+    const history = JSON.parse(
+      readFileSync(new URL("../../data/history/matchups-by-season.json", import.meta.url), "utf8"),
+    ) as Record<
+      string,
+      Array<{ week: number; isPlayoff: boolean; playoffBracket: string | null }>
+    >;
+    const stored = history["2025"];
+    expect(stored).toBeDefined();
+    const tierOf: Record<string, string> = {
+      winners: "WINNERS_BRACKET",
+      winners_consolation: "WINNERS_CONSOLATION_LADDER",
+      losers_consolation: "LOSERS_CONSOLATION_LADDER",
+    };
+    const inputs = stored.map((r) => ({
+      week: r.week,
+      playoffTierType: r.playoffBracket === null ? "NONE" : tierOf[r.playoffBracket],
+    }));
+    const { matchups, untaggedWeeks } = classifyPlayoff(inputs, { regularWeeks: 14 });
+    expect(
+      matchups.map((m) => [m.isPlayoff, m.playoffBracket]),
+    ).toEqual(stored.map((r) => [r.isPlayoff, r.playoffBracket]));
+    const counts = { regular: 0, winners: 0, winners_consolation: 0, losers_consolation: 0 };
+    for (const r of stored) {
+      if (!r.isPlayoff) counts.regular++;
+      else if (r.playoffBracket === "winners") counts.winners++;
+      else if (r.playoffBracket === "winners_consolation") counts.winners_consolation++;
+      else if (r.playoffBracket === "losers_consolation") counts.losers_consolation++;
+    }
+    expect(counts).toEqual({
+      regular: 70,
+      winners: 7,
+      winners_consolation: 5,
+      losers_consolation: 3,
+    });
+    expect(untaggedWeeks).toEqual([]);
   });
 });
 
