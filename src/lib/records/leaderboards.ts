@@ -5,7 +5,8 @@
  * same way as the stored record it sits under.
  *
  * Inputs follow the same split as scripts/compute-records.mjs:
- * `completedGames` are locked seasons only (season totals, margins,
+ * `completedGames` is the season-total pool from seasonPools.ts (regular games once a
+ * season's regular season is final, playoff games once it is locked; season totals, margins,
  * streaks, luck, schedule, career), `weeklyGames` add the already-final
  * weeks of a season in progress (single-week high/low only).
  */

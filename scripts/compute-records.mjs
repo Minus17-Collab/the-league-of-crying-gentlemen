@@ -22,13 +22,13 @@
 //   would skew every comparison. This is a data flag, not "most
 //   recent N seasons", so a future season is automatically included
 //   without touching this file.
-// - Separately, a season that hasn't locked yet (`seasons.is_locked
-//   = false`, i.e. still in progress) is excluded from every
-//   SEASON-TOTAL-shaped category (season point totals, margins,
-//   streaks, luck, schedule strength, career win/loss/pct, and every
-//   per-season leaderboard) because those are only meaningful once
-//   final -- a "season total" from week 4 of 14 isn't a real record,
-//   it's just wherever the season happens to be right now.
+// - Separately, a season counts in every SEASON-TOTAL-shaped category
+//   (season point totals, margins, streaks, luck, schedule strength,
+//   career win/loss/pct, and every per-season leaderboard) once its
+//   regular season is final: it is locked, or every matchup through
+//   `regular_weeks` is final with both scores present. Its playoff games
+//   count only once the season is locked. The shared rule lives in
+//   src/lib/records/seasonPools.ts and is imported below.
 // - The SINGLE-WEEK categories (highest/lowest score in one week,
 //   both all-time and per-season) are the exception: an individual
 //   week is either final or it isn't (`matchups.is_final`), so an
@@ -47,6 +47,8 @@
 //   "Resolved (commissioner-confirmed)" note).
 
 import { createClient } from "@supabase/supabase-js";
+// One implementation (R-03), shared with src/lib/data/records.ts.
+import { poolYears, seasonTotalGames } from "../src/lib/records/seasonPools.ts";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -346,15 +348,14 @@ async function loadLeagueId() {
 /** Returns { weeklyEligible, completed }:
  *  - weeklyEligible: every season except those flagged
  *    `exclude_from_alltime` (2023), locked or not. Feeds single-week
- *    categories only -- loadTeamWeekResults already drops any
- *    individual week that isn't `is_final` yet, so an in-progress
+ *    categories and the shared season pool -- loadTeamWeekResults already
+ *    drops any individual week that isn't `is_final` yet, so an in-progress
  *    season only contributes its already-played weeks here.
  *  - completed: weeklyEligible further filtered to `is_locked = true`.
- *    Feeds every season-total-shaped category (and all per-season
- *    pages/leaderboards) -- see header comment for why those can't use
- *    an in-progress season. */
+ *    Kept for the franchise activity/injury jobs that remain locked-only;
+ *    season-total games come from loadPoolYears + seasonTotalGames. */
 async function loadIncludedSeasons() {
-  const { data, error } = await supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime");
+  const { data, error } = await supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime, regular_weeks");
   if (error) throw error;
   const weeklyEligible = (data ?? []).filter((s) => !s.exclude_from_alltime);
   const permanentlyExcluded = (data ?? []).filter((s) => s.exclude_from_alltime);
@@ -365,11 +366,37 @@ async function loadIncludedSeasons() {
   }
   if (inProgress.length > 0) {
     log(
-      "season(s) in progress (included in single-week categories only, via already-final weeks):",
+      "season(s) not locked (single-week categories include already-final weeks; season-total inclusion is decided by the regular-season pool):",
       inProgress.map((s) => s.year).join(", "),
     );
   }
   return { weeklyEligible, completed };
+}
+
+/** Load the shared regular-complete/locked season pools. Only unlocked
+ * seasons need their matchups read: locked seasons are already complete. */
+async function loadPoolYears(seasons) {
+  const unlocked = seasons.filter((s) => !s.is_locked);
+  if (unlocked.length === 0) return poolYears(seasons, []);
+  const rows = await fetchAllRows(
+    supabase
+      .from("matchups")
+      .select("season_id, week, is_final, home_score, away_score")
+      .in("season_id", unlocked.map((s) => s.id)),
+    "id",
+  );
+  const pools = poolYears(seasons, rows);
+  const unlockedRegularComplete = seasons
+    .filter((s) => !s.is_locked && pools.regularCompleteYears.has(s.year))
+    .map((s) => s.year)
+    .sort((a, b) => a - b);
+  if (unlockedRegularComplete.length > 0) {
+    log(
+      "season(s) with a final regular season but not locked (regular-season records only; playoff records wait for the lock):",
+      unlockedRegularComplete.join(", "),
+    );
+  }
+  return pools;
 }
 
 /** Builds the TeamWeekResult[] (see engine.ts) for the included
@@ -709,13 +736,11 @@ async function main() {
     warn("no included seasons found — nothing to compute");
     return;
   }
-  const years = completed.map((s) => s.year).sort((a, b) => a - b);
-  log("completed seasons (season-total categories, per-season pages):", years.join(", ") || "(none)");
-
-  const completedGames = await loadTeamWeekResults(completed);
-  const weeklyGames = completed.length === weeklyEligible.length
-    ? completedGames
-    : await loadTeamWeekResults(weeklyEligible);
+  const weeklyGames = await loadTeamWeekResults(weeklyEligible);
+  const pools = await loadPoolYears(weeklyEligible);
+  const completedGames = seasonTotalGames(weeklyGames, pools);
+  const years = [...pools.regularCompleteYears].sort((a, b) => a - b);
+  log("regular-complete seasons (season-total categories, per-season pages):", years.join(", ") || "(none)");
 
   log("computing all-time records...");
   await computeAndStoreAllTime(defIds, completedGames, weeklyGames);

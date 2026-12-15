@@ -46,6 +46,11 @@ const SHORT_DESCRIPTIONS: Record<string, string> = {
     "Longest regular-season losing streak. Can carry over from one season into the next. The top 5 shows each manager's worst streak.",
 };
 
+function joinYears(years: number[]): string {
+  if (years.length < 3) return years.join(" and ");
+  return `${years.slice(0, -1).join(", ")} and ${years[years.length - 1]}`;
+}
+
 function SectionHeading({ id, title, blurb }: { id: string; title: string; blurb?: string }) {
   return (
     <div id={id} className="flex flex-col gap-1">
@@ -172,8 +177,9 @@ export default async function HallOfFame() {
         </p>
         <Disclosure summary="What counts">
           <p>
-            Season, streak and luck records cover the completed {years.slice().reverse().join(" and ")}{" "}
-            seasons. Single-week high and low scores also count finished weeks of the season in
+            Season, streak and luck records cover the {joinYears(years.slice().reverse())} regular seasons; a
+            season counts once its regular season is over, and its playoff records once the season is final.
+            Single-week high and low scores also count finished weeks of the season in
             progress. The 2023 founding season used different scoring rules, so it is left out of
             every record. Playoff records count winners-bracket games only. Ties are never broken:
             every co-holder is listed. Champions and accolades count every season, 2023 included.
