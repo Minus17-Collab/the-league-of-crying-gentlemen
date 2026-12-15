@@ -16,6 +16,7 @@ import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { SeasonHeader, formatChips, FOUNDING_SEASON, type SeasonStatus } from "@/components/SeasonHeader";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 import { Reveal } from "@/components/motion/Reveal";
+import { layoutBracket } from "@/lib/bracket/layout";
 
 export async function generateStaticParams() {
   const seasons = await getSeasons();
@@ -177,6 +178,7 @@ export default async function SeasonHistory({
     winnersRounds.length,
     format ? Math.ceil(Math.log2(Math.max(format.playoffTeamCount, 2))) : 0,
   );
+  const { rounds: bracketRounds, links: bracketLinks } = layoutBracket(winnersRounds);
 
   const champion = isFinal ? standings.find((t) => t.finalRank === 1) : undefined;
   const title = bracket.winners.find((m) => m.isChampionship && m.isFinal);
@@ -275,21 +277,58 @@ export default async function SeasonHistory({
       {winnersRounds.length > 0 && (
         <section className="flex flex-col gap-4">
           <SectionHeading id="playoffs" title="Playoff bracket" blurb={format ? `Top ${format.playoffTeamCount} teams, single elimination.` : "Single elimination."} />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {winnersRounds.map((round, i) => (
-              <div key={round[0].week} className="flex flex-col gap-3">
+          <Reveal className="bracket grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-x-12">
+            {bracketRounds.map((round, i) => (
+              <div key={round[0].week} data-testid="bracket-round" className="flex flex-col gap-3">
                 <h3 className="flex items-baseline justify-between border-b border-gold-500/20 pb-1 text-sm font-medium text-gold-300">
                   {winnersRoundLabel(round, i, totalWinnersRounds)}
                   <span className="text-xs font-normal text-ivory/40">Week {round[0].week}</span>
                 </h3>
-                <div className="flex flex-1 flex-col justify-around gap-3">
+                <div className="flex flex-1 flex-col justify-around gap-3 lg:justify-normal lg:gap-0">
                   {round.map((matchup, j) => (
-                    <MatchupCard key={j} matchup={matchup} />
+                    <div
+                      key={j}
+                      className="bracket-slot relative lg:flex lg:flex-1 lg:flex-col lg:justify-center lg:py-1.5"
+                    >
+                      {i < bracketLinks.length && bracketLinks[i] === "pair" && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="bracket-line bracket-line-x absolute left-full top-[calc(50%-1px)] hidden h-0.5 w-6 origin-left bg-gold-500/40 lg:block"
+                            style={{ "--draw-delay": `${i * 700}ms` } as React.CSSProperties}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`bracket-line bracket-line-y absolute left-[calc(100%+1.5rem-1px)] hidden w-0.5 bg-gold-500/40 lg:block ${
+                              j % 2 === 0
+                                ? "top-1/2 h-1/2 origin-top"
+                                : "bottom-1/2 h-1/2 origin-bottom"
+                            }`}
+                            style={{ "--draw-delay": `${i * 700 + 250}ms` } as React.CSSProperties}
+                          />
+                        </>
+                      )}
+                      {i < bracketLinks.length && bracketLinks[i] === "straight" && (
+                        <span
+                          aria-hidden="true"
+                          className="bracket-line bracket-line-x absolute left-full top-[calc(50%-1px)] hidden h-0.5 w-12 origin-left bg-gold-500/40 lg:block"
+                          style={{ "--draw-delay": `${i * 700}ms` } as React.CSSProperties}
+                        />
+                      )}
+                      {i > 0 && bracketLinks[i - 1] === "pair" && (
+                        <span
+                          aria-hidden="true"
+                          className="bracket-line bracket-line-x absolute right-full top-[calc(50%-1px)] hidden h-0.5 w-6 origin-left bg-gold-500/40 lg:block"
+                          style={{ "--draw-delay": `${(i - 1) * 700 + 450}ms` } as React.CSSProperties}
+                        />
+                      )}
+                      <MatchupCard matchup={matchup} />
+                    </div>
                   ))}
                 </div>
               </div>
             ))}
-          </div>
+          </Reveal>
         </section>
       )}
 

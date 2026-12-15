@@ -145,6 +145,16 @@ body {
 @keyframes foil-sweep-once { from { background-position: 120% 0; } to { background-position: -20% 0; } }
 @keyframes foil-sweep { from { background-position: 120% 0; } to { background-position: -20% 0; } }
 
+/* Motion: bracket line draw (FX2). Lines are drawn by default; JS only arms the start state. */
+@media (prefers-reduced-motion: no-preference) {
+  .bracket[data-armed] .bracket-line-x { transform: scaleX(0); }
+  .bracket[data-armed] .bracket-line-y { transform: scaleY(0); }
+  .bracket[data-armed][data-inview] .bracket-line-x { animation: bracket-draw-x 250ms ease-out var(--draw-delay, 0ms) both; }
+  .bracket[data-armed][data-inview] .bracket-line-y { animation: bracket-draw-y 250ms ease-out var(--draw-delay, 0ms) both; }
+}
+@keyframes bracket-draw-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes bracket-draw-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
 /* Respect user motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *,
