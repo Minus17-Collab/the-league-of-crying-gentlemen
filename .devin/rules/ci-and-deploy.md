@@ -17,7 +17,7 @@ before editing anything under `.github/workflows/`.
 |------|---------|---------|
 | `ci.yml` | `pull_request` → `main` | Required status check. Mirrors deploy's build job. |
 | `deploy.yml` | `push` → `main`, manual | Build static export, publish to Pages. |
-| `sync.yml` | 3× weekly cron, manual | `node scripts/sync-espn.mjs`. |
+| `sync.yml` | 2× weekly cron, manual | `node scripts/sync-espn.mjs`. |
 
 ## Requirements
 
@@ -60,7 +60,7 @@ against the US Eastern convention this project uses for NFL scheduling.
 
 The pattern: register both UTC offsets per target time, then no-op the entry
 for whichever offset isn't currently active. `sync.yml` currently targets
-three ET slots/week (Fri 6am, Mon 1am, Tue 1am), so it's six cron lines
+two ET slots/week (Fri 6am, Tue 6am), so it's four cron lines
 guarded by one step:
 
 ```yaml
@@ -68,10 +68,8 @@ on:
   schedule:
     - cron: "0 10 * * 5"  # 6am EDT Fri (UTC-4)
     - cron: "0 11 * * 5"  # 6am EST Fri (UTC-5)
-    - cron: "0 5 * * 1"   # 1am EDT Mon (UTC-4)
-    - cron: "0 6 * * 1"   # 1am EST Mon (UTC-5)
-    - cron: "0 5 * * 2"   # 1am EDT Tue (UTC-4)
-    - cron: "0 6 * * 2"   # 1am EST Tue (UTC-5)
+    - cron: "0 10 * * 2"  # 6am EDT Tue (UTC-4)
+    - cron: "0 11 * * 2"  # 6am EST Tue (UTC-5)
 ```
 
 **Do not guard by comparing the current hour to the target hour.** The first
@@ -97,10 +95,8 @@ twice a year, not by a multi-hour queueing delay:
     case "${{ github.event.schedule }}" in
       "0 10 * * 5") expected=EDT ;;
       "0 11 * * 5") expected=EST ;;
-      "0 5 * * 1")  expected=EDT ;;
-      "0 6 * * 1")  expected=EST ;;
-      "0 5 * * 2")  expected=EDT ;;
-      "0 6 * * 2")  expected=EST ;;
+      "0 10 * * 2") expected=EDT ;;
+      "0 11 * * 2") expected=EST ;;
       *) expected="$zone" ;;  # unrecognized -- run rather than silently drop a sync
     esac
     if [ "$zone" != "$expected" ]; then echo "SKIP=true" >> "$GITHUB_ENV"; fi
