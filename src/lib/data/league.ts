@@ -18,6 +18,16 @@ import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 import { careerTotals, isWinnersBracketWin, pickFavorites, type CareerTotals } from "@/lib/managers/summary";
 import { currentWeek, playoffRoundLabel, playoffTagsMissing, seasonPhase, weekStatus } from "@/lib/home/thisSeason";
 import { undraftedGems, type GemEntry, type UndraftedGems } from "@/lib/draft/summary";
+import {
+  benchPoints,
+  lowestScore,
+  orderMatchups,
+  recordAfterWeek,
+  topStarter,
+  type RecapLineupEntry,
+  type RecapRecord,
+  type RecapSeasonGame,
+} from "@/lib/recap/summary";
 
 export interface Manager {
   franchiseId: string;
@@ -1369,43 +1379,95 @@ export interface FoundingSeason {
   note: string;
 }
 
+/** One side of a recap matchup: identity, the score, the record this
+ * result leaves the franchise with, and the week's starter/bench split. */
+export interface RecapSide {
+  teamId: string;
+  franchiseId: string;
+  /** Franchise display name (the manager), as on every other page. */
+  managerName: string;
+  /** That season's team name. */
+  teamName: string;
+  score: number;
+  /** Regular-season record after this week's games. */
+  record: RecapRecord;
+  starterPoints: number;
+  /** Points left on the bench (non-starter, non-IR slots). */
+  benchPoints: number;
+  /** The bench's highest-scoring player, when the bench scored at all. */
+  benchBest: { playerName: string; position: string; points: number } | null;
+}
+
 export interface WeekRecapMatchup {
-  homeTeam: string;
-  awayTeam: string;
-  homeScore: number;
-  awayScore: number;
-  winner: string;
+  home: RecapSide;
+  away: RecapSide;
+  /** null when the game ended tied. */
+  winnerFranchiseId: string | null;
   margin: number;
   isPlayoff: boolean;
+  playoffBracket: string | null;
+  isChampionship: boolean;
 }
 
 export interface WeekRecap {
   year: number;
   week: number;
+  /** Season settings, for the header's round label. */
+  regularWeeks: number;
+  playoffTeams: number;
+  /** Winners-bracket games first in playoff weeks (orderMatchups). */
   matchups: WeekRecapMatchup[];
-  highestScorer: { team: string; score: number } | null;
+  topScore: RecapSide | null;
   biggestBlowout: WeekRecapMatchup | null;
-  closestGame: WeekRecapMatchup | null;
-  unluckiestLoss: { team: string; score: number; opponent: string; opponentScore: number } | null;
+  /** Highest-scoring starter across the whole week's lineups. */
+  topPlayer: {
+    playerName: string;
+    position: string;
+    points: number;
+    managerName: string;
+    franchiseId: string;
+  } | null;
+  unluckiestLoss: { side: RecapSide; opponent: RecapSide } | null;
+  lowestScore: RecapSide | null;
+  /** The team that left the most points on its bench. */
+  benchBlunder: RecapSide | null;
+  /** Set when the week contains exactly one championship decider. */
+  champion: { winner: RecapSide; loser: RecapSide } | null;
 }
 
-/** Get a weekly recap from stored matchups. Highlights are computed from
- * the scores already in the database (see AGENTS.md: scoring is data, never
- * code). If no matchups are found, returns an empty recap. */
+/** Get a weekly recap from stored matchups and lineup entries. Highlights
+ * are computed from the scores already in the database (see AGENTS.md:
+ * scoring is data, never code). If no final matchups are found for the
+ * week, returns an empty recap. */
 export async function getWeekRecap(year: number, week: number): Promise<WeekRecap> {
-  const seasonId = await getSeasonId(year);
+  const supabase = createClient();
+  const { data: season, error: seasonErr } = await supabase
+    .from("seasons")
+    .select("id, regular_weeks, playoff_teams")
+    .eq("year", year)
+    .maybeSingle();
+  if (seasonErr) throw seasonErr;
+
   const empty: WeekRecap = {
     year,
     week,
+    regularWeeks: season?.regular_weeks ?? 0,
+    playoffTeams: season?.playoff_teams ?? 0,
     matchups: [],
-    highestScorer: null,
+    topScore: null,
     biggestBlowout: null,
-    closestGame: null,
+    topPlayer: null,
     unluckiestLoss: null,
+    lowestScore: null,
+    benchBlunder: null,
+    champion: null,
   };
-  if (!seasonId) return empty;
+  if (!season) return empty;
 
-  const supabase = createClient();
+  // A season holds ~5 matchups x 17 weeks per 10 teams -- far under the
+  // 1,000-row cap, so no fetchAllRows needed here (I-02). The whole
+  // season is read at once because each side's "record after this week"
+  // counts earlier games too.
   const [
     { data: matchups, error: matchupsErr },
     { data: teams, error: teamsErr },
@@ -1413,11 +1475,12 @@ export async function getWeekRecap(year: number, week: number): Promise<WeekReca
   ] = await Promise.all([
     supabase
       .from("matchups")
-      .select("home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_final")
-      .eq("season_id", seasonId)
-      .eq("week", week)
+      .select(
+        "week, home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_championship, is_final",
+      )
+      .eq("season_id", season.id)
       .order("id"),
-    supabase.from("teams").select("id, franchise_id, name").eq("season_id", seasonId),
+    supabase.from("teams").select("id, franchise_id, name").eq("season_id", season.id),
     supabase.from("franchises").select("id, display_name"),
   ]);
   if (matchupsErr) throw matchupsErr;
@@ -1428,64 +1491,189 @@ export async function getWeekRecap(year: number, week: number): Promise<WeekReca
   const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
   const teamNameById = new Map((teams ?? []).map((t) => [t.id, t.name]));
 
-  function teamName(teamId: string) {
-    const franchiseId = franchiseByTeamId.get(teamId);
-    if (franchiseId) return nameByFranchiseId.get(franchiseId) ?? teamNameById.get(teamId) ?? "Unknown";
-    return teamNameById.get(teamId) ?? "Unknown";
-  }
+  const seasonGames: RecapSeasonGame[] = (matchups ?? []).map((m) => ({
+    week: m.week,
+    isFinal: m.is_final,
+    isPlayoff: m.is_playoff,
+    homeFranchiseId: franchiseByTeamId.get(m.home_team_id) ?? null,
+    awayFranchiseId: franchiseByTeamId.get(m.away_team_id) ?? null,
+    homeScore: Number(m.home_score ?? 0),
+    awayScore: Number(m.away_score ?? 0),
+  }));
 
   // ESPN reports an in-progress week as `0-0`, not null, until it locks
   // -- without the is_final check, a still-live week reads as every
   // game being a played, tied 0-0 blowout/nailbiter.
-  const normalized: WeekRecapMatchup[] = (matchups ?? [])
-    .filter((m) => m.home_team_id && m.away_team_id && m.is_final)
-    .map((m) => {
-      const homeScore = Number(m.home_score ?? 0);
-      const awayScore = Number(m.away_score ?? 0);
-      const margin = Math.abs(homeScore - awayScore);
-      const winner = homeScore > awayScore ? teamName(m.home_team_id) : awayScore > homeScore ? teamName(m.away_team_id) : "Tie";
-      return {
-        homeTeam: teamName(m.home_team_id),
-        awayTeam: teamName(m.away_team_id),
-        homeScore,
-        awayScore,
-        margin,
-        winner,
-        isPlayoff: m.is_playoff ?? false,
-      };
-    });
+  const weekRows = (matchups ?? []).filter((m) => m.week === week && m.is_final);
+  if (weekRows.length === 0) return empty;
 
-  if (normalized.length === 0) return empty;
+  // lineup_entries grows every week, so it is paged past the 1,000-row
+  // cap (see I-02). One query filtered by the week's team_ids and week.
+  const weekTeamIds = [...new Set(weekRows.flatMap((m) => [m.home_team_id, m.away_team_id]))];
+  const entries = await fetchAllRows((from, to) =>
+    supabase
+      .from("lineup_entries")
+      .select("team_id, player_id, slot_code, is_starter, points")
+      .eq("week", week)
+      .in("team_id", weekTeamIds)
+      .order("id")
+      .range(from, to),
+  );
 
-  let highestScorer: { team: string; score: number } | null = null;
-  let unluckiestLoss: { team: string; score: number; opponent: string; opponentScore: number } | null = null;
+  const playerIds = [...new Set(entries.map((e) => e.player_id))];
+  const players = await fetchAllRowsIn(playerIds, (idChunk, from, to) =>
+    supabase
+      .from("players")
+      .select("id, full_name, position")
+      .in("id", idChunk)
+      .order("id")
+      .range(from, to),
+  );
+  const playerById = new Map(players.map((p) => [p.id, p]));
+
+  const weekEntries: RecapLineupEntry[] = [];
+  const entriesByTeam = new Map<string, RecapLineupEntry[]>();
+  for (const e of entries) {
+    const player = playerById.get(e.player_id);
+    const lineupEntry: RecapLineupEntry = {
+      teamId: e.team_id,
+      playerId: e.player_id,
+      playerName: player?.full_name ?? "Unknown",
+      position: player?.position ?? "",
+      isStarter: e.is_starter,
+      slotCode: e.slot_code,
+      points: e.points,
+    };
+    weekEntries.push(lineupEntry);
+    const list = entriesByTeam.get(e.team_id) ?? [];
+    list.push(lineupEntry);
+    entriesByTeam.set(e.team_id, list);
+  }
+
+  function buildSide(teamId: string, score: number): RecapSide {
+    const franchiseId = franchiseByTeamId.get(teamId) ?? "";
+    const teamEntries = entriesByTeam.get(teamId) ?? [];
+    const bench = benchPoints(teamEntries);
+    const starterPoints = teamEntries.reduce(
+      (sum, e) => sum + (e.isStarter ? (e.points ?? 0) : 0),
+      0,
+    );
+    return {
+      teamId,
+      franchiseId,
+      managerName:
+        nameByFranchiseId.get(franchiseId) ?? teamNameById.get(teamId) ?? "Unknown",
+      teamName: (teamNameById.get(teamId) ?? "Unknown").trim(),
+      score,
+      record: recordAfterWeek(seasonGames, franchiseId, week),
+      starterPoints,
+      benchPoints: bench.points,
+      benchBest: bench.best
+        ? {
+            playerName: bench.best.playerName,
+            position: bench.best.position,
+            points: bench.best.points ?? 0,
+          }
+        : null,
+    };
+  }
+
+  const normalized: WeekRecapMatchup[] = weekRows.map((m) => {
+    const home = buildSide(m.home_team_id, Number(m.home_score ?? 0));
+    const away = buildSide(m.away_team_id, Number(m.away_score ?? 0));
+    return {
+      home,
+      away,
+      winnerFranchiseId:
+        home.score > away.score
+          ? home.franchiseId
+          : away.score > home.score
+            ? away.franchiseId
+            : null,
+      margin: Math.abs(home.score - away.score),
+      isPlayoff: m.is_playoff,
+      playoffBracket: m.playoff_bracket,
+      isChampionship: m.is_championship,
+    };
+  });
+
+  const sideByFranchiseId = new Map<string, RecapSide>();
+  let topScore: RecapSide | null = null;
+  let unluckiestLoss: WeekRecap["unluckiestLoss"] = null;
   for (const m of normalized) {
-    for (const [team, score, opponent, opponentScore] of [
-      [m.homeTeam, m.homeScore, m.awayTeam, m.awayScore] as const,
-      [m.awayTeam, m.awayScore, m.homeTeam, m.homeScore] as const,
-    ]) {
-      if (score > (highestScorer?.score ?? -Infinity)) {
-        highestScorer = { team, score };
-      }
-      if (score < opponentScore && score > (unluckiestLoss?.score ?? -Infinity)) {
-        unluckiestLoss = { team, score, opponent, opponentScore };
+    for (const [side, opponent] of [
+      [m.home, m.away],
+      [m.away, m.home],
+    ] as const) {
+      sideByFranchiseId.set(side.franchiseId, side);
+      if (side.score > (topScore?.score ?? -Infinity)) topScore = side;
+      if (
+        side.score < opponent.score &&
+        side.score > (unluckiestLoss?.side.score ?? -Infinity)
+      ) {
+        unluckiestLoss = { side, opponent };
       }
     }
   }
 
-  const sortedByMargin = [...normalized].sort((a, b) => b.margin - a.margin);
-  const biggestBlowout = sortedByMargin[0] ?? null;
-  const decidedGames = normalized.filter((m) => m.margin > 0);
-  const closestGame = decidedGames.sort((a, b) => a.margin - b.margin)[0] ?? null;
+  // A tied game is not a blowout.
+  const biggestBlowout =
+    normalized.filter((m) => m.margin > 0).sort((a, b) => b.margin - a.margin)[0] ?? null;
+
+  const low = lowestScore(seasonGames.filter((g) => g.week === week));
+  const lowestSide = low == null ? null : (sideByFranchiseId.get(low.franchiseId) ?? null);
+
+  const best = topStarter(weekEntries);
+  const topPlayer =
+    best == null
+      ? null
+      : {
+          playerName: best.playerName,
+          position: best.position,
+          points: best.points ?? 0,
+          managerName:
+            nameByFranchiseId.get(franchiseByTeamId.get(best.teamId) ?? "") ?? "Unknown",
+          franchiseId: franchiseByTeamId.get(best.teamId) ?? "",
+        };
+
+  // Without lineup data, or when every bench scored 0, there is no bench to shame.
+  let benchBlunder: RecapSide | null = null;
+  if (entries.length > 0) {
+    for (const side of sideByFranchiseId.values()) {
+      if (side.benchPoints > (benchBlunder?.benchPoints ?? 0)) benchBlunder = side;
+    }
+  }
+
+  // The champion banner needs exactly one winners-bracket championship
+  // decider in this week; anything else falls back to the top-score strip.
+  const champGames = normalized.filter(
+    (m) => m.isChampionship && m.playoffBracket === "winners",
+  );
+  let champion: WeekRecap["champion"] = null;
+  if (champGames.length === 1) {
+    const [champGame] = champGames;
+    if (champGame.winnerFranchiseId !== null) {
+      const winner =
+        champGame.winnerFranchiseId === champGame.home.franchiseId
+          ? champGame.home
+          : champGame.away;
+      champion = { winner, loser: winner === champGame.home ? champGame.away : champGame.home };
+    }
+  }
 
   return {
     year,
     week,
-    matchups: normalized,
-    highestScorer,
+    regularWeeks: season.regular_weeks,
+    playoffTeams: season.playoff_teams,
+    matchups: orderMatchups(normalized),
+    topScore,
     biggestBlowout,
-    closestGame,
+    topPlayer,
     unluckiestLoss,
+    lowestScore: lowestSide,
+    benchBlunder,
+    champion,
   };
 }
 
