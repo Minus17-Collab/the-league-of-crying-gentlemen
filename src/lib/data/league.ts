@@ -16,7 +16,7 @@
 import { createClient } from "@/lib/supabase/public";
 import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 import { careerTotals, isWinnersBracketWin, pickFavorites, type CareerTotals } from "@/lib/managers/summary";
-import { currentWeek, playoffRoundLabel, seasonPhase, weekStatus } from "@/lib/home/thisSeason";
+import { currentWeek, playoffRoundLabel, playoffTagsMissing, seasonPhase, weekStatus } from "@/lib/home/thisSeason";
 import { undraftedGems, type GemEntry, type UndraftedGems } from "@/lib/draft/summary";
 import {
   benchPoints,
@@ -235,8 +235,14 @@ export interface CurrentSeasonSnapshot {
   regularWeeks: number;
   playoffTeams: number;
   /** The featured week's games: all of them in the regular season,
-   * winners-bracket games only in playoff weeks. */
+   * winners-bracket games only in playoff weeks -- or all of them again
+   * when `playoffTagsMissing` is set. */
   matchups: CurrentSeasonMatchup[];
+  /** H1b: the featured week is a playoff week whose games have no
+   * `playoff_bracket` tag yet (see `playoffTagsMissing` in
+   * lib/home/thisSeason). The home page then renders the week like the
+   * regular season. */
+  playoffTagsMissing: boolean;
   /** Live-order standings (see `sortStandings` in lib/home/thisSeason). */
   standings: TeamSeasonRecord[];
   /** Every winners-bracket game so far (alive/eliminated lists); empty
@@ -310,9 +316,22 @@ export async function getCurrentSeasonSnapshot(): Promise<CurrentSeasonSnapshot 
   const roundLabel = playoffRoundLabel(week, season.regular_weeks, season.playoff_teams);
   const status: CurrentSeasonSnapshot["status"] = roundLabel == null ? "regular" : "playoffs";
 
+  // H1b: a playoff week whose games all lack a bracket tag falls back to
+  // showing every game, like a regular week, instead of an empty
+  // winners-bracket list.
+  const tagsMissing = playoffTagsMissing(
+    (matchups ?? [])
+      .filter((m) => m.week === week)
+      .map((m) => ({ playoffBracket: m.playoff_bracket })),
+    week,
+    season.regular_weeks,
+  );
+
   const weekMatchups: CurrentSeasonMatchup[] = (matchups ?? [])
     .filter(
-      (m) => m.week === week && (status === "regular" || m.playoff_bracket === "winners"),
+      (m) =>
+        m.week === week &&
+        (status === "regular" || tagsMissing || m.playoff_bracket === "winners"),
     )
     .map((m) => {
       const home = teamById.get(m.home_team_id);
@@ -363,6 +382,7 @@ export async function getCurrentSeasonSnapshot(): Promise<CurrentSeasonSnapshot 
     regularWeeks: season.regular_weeks,
     playoffTeams: season.playoff_teams,
     matchups: weekMatchups,
+    playoffTagsMissing: tagsMissing,
     standings,
     winnersBracket: status === "playoffs" ? bracket.winners : [],
     recapWeek,

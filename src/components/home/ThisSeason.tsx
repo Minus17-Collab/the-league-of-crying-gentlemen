@@ -132,12 +132,14 @@ function MatchupRow({
 /**
  * The home page's live-season section: the featured week's games next to
  * the live standings (regular season) or the playoff alive/eliminated
- * lists (postseason). Renders nothing itself -- the page skips it when
+ * lists (postseason). A playoff week whose games have no bracket tags
+ * yet (snapshot.playoffTagsMissing, H1b) renders exactly like the
+ * regular season. Renders nothing itself -- the page skips it when
  * getCurrentSeasonSnapshot returns null (locked or placeholder season).
  */
 export function ThisSeason({ snapshot }: { snapshot: CurrentSeasonSnapshot }) {
   const { year, week, status, roundLabel, regularWeeks, playoffTeams } = snapshot;
-  const isPlayoff = status === "playoffs";
+  const isPlayoff = status === "playoffs" && !snapshot.playoffTagsMissing;
   const sorted = sortStandings(snapshot.standings);
   const recordByFranchise = new Map(snapshot.standings.map((t) => [t.franchiseId, formatRecord(t)]));
   const seedByFranchise = new Map(
@@ -150,7 +152,9 @@ export function ThisSeason({ snapshot }: { snapshot: CurrentSeasonSnapshot }) {
       }
     : (franchiseId: string) => recordByFranchise.get(franchiseId) ?? "";
 
-  const lineIndex = isPlayoff ? null : playoffLineIndex(sorted, playoffTeams);
+  // The dashed divider belongs to a real regular-season week only: a
+  // playoff week never shows it, tagged or not.
+  const lineIndex = status === "regular" ? playoffLineIndex(sorted, playoffTeams) : null;
   const seedsSet = sorted.some((t) => t.playoffSeed != null);
 
   const bracketStatus = isPlayoff
@@ -319,6 +323,14 @@ export function ThisSeason({ snapshot }: { snapshot: CurrentSeasonSnapshot }) {
             <p className="px-4 pb-1 pt-2 text-xs text-ivory/50">
               Ordered by record, then points for. Not official seeding until the season ends.
             </p>
+            {snapshot.playoffTagsMissing && (
+              <p
+                data-testid="playoff-tags-note"
+                className="px-4 pb-1 text-xs text-ivory/50"
+              >
+                Playoff tags not synced yet
+              </p>
+            )}
             <CardFooter href={`/history/${year}`}>Full standings →</CardFooter>
           </div>
         )}

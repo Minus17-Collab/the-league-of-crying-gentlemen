@@ -34,7 +34,8 @@ test.describe("this season section", () => {
     await expect(section).toBeVisible();
     await expect(section).toContainText("2026 season");
 
-    if ((await page.getByTestId("standings-row").count()) === 0) {
+    const tagsMissing = (await page.getByTestId("playoff-tags-note").count()) > 0;
+    if (!tagsMissing && (await page.getByTestId("standings-row").count()) === 0) {
       // Playoff weeks: Card A holds only winners-bracket games and Card B
       // shows alive/eliminated lists instead of the standings table.
       await expect(page.getByTestId("alive-row").first()).toBeVisible();
@@ -52,12 +53,32 @@ test.describe("this season section", () => {
     }
 
     await expect(page.getByTestId("standings-row")).toHaveCount(10);
+    if (tagsMissing) {
+      // H1b: an untagged playoff week renders like a regular week, but
+      // without the dashed playoff-line divider.
+      await expect(page.getByTestId("playoff-line")).toHaveCount(0);
+      return;
+    }
     // The dashed playoff-line divider sits between row 8 and row 9.
     const rowKinds = await page
       .getByTestId("season-side-card")
       .locator("ol > li")
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")));
     expect(rowKinds.indexOf("playoff-line")).toBe(8);
+  });
+
+  test("untagged playoff week shows plain games and standings", async ({ page }) => {
+    await page.goto("/");
+    if ((await page.getByTestId("playoff-tags-note").count()) === 0) {
+      test.skip(true, "playoff games are tagged in this build");
+      return;
+    }
+    await expect(page.getByTestId("week-matchup")).toHaveCount(5);
+    for (const chip of await page.getByTestId("matchup-chip").all()) {
+      await expect(chip).toHaveText(/Final|In progress|Upcoming/);
+    }
+    await expect(page.getByTestId("standings-row")).toHaveCount(10);
+    await expect(page.getByTestId("playoff-line")).toHaveCount(0);
   });
 });
 

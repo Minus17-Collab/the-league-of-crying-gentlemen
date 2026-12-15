@@ -4,6 +4,7 @@ import {
   gameStatus,
   playoffLineIndex,
   playoffRoundLabel,
+  playoffTagsMissing,
   playoffTeamStatus,
   seasonPhase,
   sortStandings,
@@ -232,5 +233,43 @@ describe("playoffTeamStatus", () => {
     const { alive, eliminated } = playoffTeamStatus(games, 16, 14, 4);
     expect(alive).toEqual(["A"]);
     expect(eliminated[0]).toEqual({ franchiseId: "C", weekOut: 16, round: "Championship" });
+  });
+});
+
+describe("playoffTagsMissing", () => {
+  // H1b (2026-12-15): playoff week games are stored with
+  // playoff_bracket = null until the sync tags them, and the home page
+  // falls back to the regular-season layout in that case.
+  it("is true for a playoff week whose games all have a null bracket", () => {
+    const games = [
+      { playoffBracket: null },
+      { playoffBracket: null },
+      { playoffBracket: null },
+      { playoffBracket: null },
+      { playoffBracket: null },
+    ];
+    expect(playoffTagsMissing(games, 15, 14)).toBe(true);
+  });
+
+  it("ignores is_playoff: untagged rows may still have it set post-sync-fix", () => {
+    const games = [
+      { playoffBracket: null, isPlayoff: true },
+      { playoffBracket: null, isPlayoff: true },
+    ];
+    expect(playoffTagsMissing(games, 15, 14)).toBe(true);
+  });
+
+  it("is false once any game in the week has a bracket tag", () => {
+    const games = [{ playoffBracket: "winners" }, { playoffBracket: null }];
+    expect(playoffTagsMissing(games, 15, 14)).toBe(false);
+  });
+
+  it("is false for a regular-season week even with null brackets", () => {
+    const games = [{ playoffBracket: null }, { playoffBracket: null }];
+    expect(playoffTagsMissing(games, 14, 14)).toBe(false);
+  });
+
+  it("is false when the playoff week has no games", () => {
+    expect(playoffTagsMissing([], 15, 14)).toBe(false);
   });
 });
