@@ -22,13 +22,18 @@ name: ESPN sync
 # and exits 0; the rebuild step and the success Discord notice below both
 # skip on 'idle' so a nothing-to-sync run stays quiet.
 #
-# Target: Fridays 6:00 AM, Mondays 1:00 AM, and Tuesdays 1:00 AM, all US
-# Eastern (per AGENTS.md's US Eastern / NFL scheduling convention) — one
-# pull after Thursday/Monday/Sunday-night games finish scoring and one
+# Target: Fridays 6:00 AM and Tuesdays 6:00 AM, all US Eastern (per
+# AGENTS.md's US Eastern / NFL scheduling convention) — one pull after
+# Monday Night Football has finished and ESPN has closed the week (scores
+# are 0 until the week ends, so a Sunday-night run adds nothing) and one
 # ahead of the weekend slate. GitHub Actions cron is UTC-only and doesn't
 # observe DST, so each target time is scheduled twice (EDT and EST UTC
 # offsets); the "Skip the inactive DST offset" step below no-ops whichever
-# entry isn't the one for the currently-active US Eastern offset.
+# entry isn't the one for the currently-active US Eastern offset. The
+# owner's PC also dispatches this workflow at 6:05 AM on those days
+# (Windows Task Scheduler), because GitHub has been starting scheduled
+# runs many hours late; the job's concurrency group queues rather than
+# overlaps.
 #
 # That guard identifies itself by `github.event.schedule` (the exact cron
 # string that fired), NOT by checking the current wall-clock hour — GitHub
@@ -41,10 +46,8 @@ on:
   schedule:
     - cron: "0 10 * * 5"  # 6am EDT Fri (UTC-4) -> 10:00 UTC Fri
     - cron: "0 11 * * 5"  # 6am EST Fri (UTC-5) -> 11:00 UTC Fri
-    - cron: "0 5 * * 1"   # 1am EDT Mon (UTC-4) -> 05:00 UTC Mon
-    - cron: "0 6 * * 1"   # 1am EST Mon (UTC-5) -> 06:00 UTC Mon
-    - cron: "0 5 * * 2"   # 1am EDT Tue (UTC-4) -> 05:00 UTC Tue
-    - cron: "0 6 * * 2"   # 1am EST Tue (UTC-5) -> 06:00 UTC Tue
+    - cron: "0 10 * * 2"  # 6am EDT Tue (UTC-4) -> 10:00 UTC Tue
+    - cron: "0 11 * * 2"  # 6am EST Tue (UTC-5) -> 11:00 UTC Tue
   workflow_dispatch:
     inputs:
       confirm_lock_year:
@@ -78,10 +81,8 @@ jobs:
           case "${{ github.event.schedule }}" in
             "0 10 * * 5") expected=EDT ;;  # 6am EDT Fri
             "0 11 * * 5") expected=EST ;;  # 6am EST Fri
-            "0 5 * * 1")  expected=EDT ;;  # 1am EDT Mon
-            "0 6 * * 1")  expected=EST ;;  # 1am EST Mon
-            "0 5 * * 2")  expected=EDT ;;  # 1am EDT Tue
-            "0 6 * * 2")  expected=EST ;;  # 1am EST Tue
+            "0 10 * * 2") expected=EDT ;;  # 6am EDT Tue
+            "0 11 * * 2") expected=EST ;;  # 6am EST Tue
             *) expected="$zone" ;;  # unrecognized cron string -- run rather than silently drop a sync
           esac
           if [ "$zone" != "$expected" ]; then
