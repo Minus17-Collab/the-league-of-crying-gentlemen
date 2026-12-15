@@ -32,6 +32,7 @@ import {
   drafterLeaderboards,
 } from "@/lib/records/leaderboards";
 import type { TeamWeekResult } from "@/lib/records/types";
+import { poolYears, seasonTotalGames, type PoolSeason, type PoolYears } from "@/lib/records/seasonPools";
 
 export interface RecordHolderDisplay {
   franchiseId: string;
@@ -83,29 +84,29 @@ export interface SeasonRecordEntry {
 }
 
 /** Years with a dedicated /records/[year] page and per-season
- * leaderboards -- i.e. every COMPLETED season except the ones flagged
- * `seasons.exclude_from_alltime` (season 1, 2023: materially different
- * scoring rules and team count; owner decision 2026-12-08, see
- * data/history/SUMMARY.md), mirroring the `completed` season set in
- * scripts/compute-records.mjs's main() (keep the two in sync). An
- * in-progress season has no season-total/streak/luck numbers to show
- * yet, so it gets no per-season page -- but it DOES still contribute
- * its already-played weeks to the all-time single-week high/low
- * categories on the Hall of Fame page; see getAllTimeRecords, which
- * has no season filtering of its own and just reflects whatever
- * compute-records.mjs wrote. */
+ * leaderboards -- i.e. every non-excluded season whose regular season is
+ * final. A season qualifies when it is locked or when every matchup through
+ * `regular_weeks` is final with both scores present; its playoff games still
+ * count only once the season is locked. The exclusion flag is for season 1,
+ * 2023 (materially different scoring rules and team count; owner decision
+ * 2026-12-08, see data/history/SUMMARY.md). An in-progress season has no
+ * season-total/streak/luck numbers to show yet, so it gets no per-season
+ * page -- but it DOES still contribute its already-played weeks to the
+ * all-time single-week high/low categories on the Hall of Fame page; see
+ * getAllTimeRecords, which has no season filtering of its own and just
+ * reflects whatever compute-records.mjs wrote. */
 
-/** Every completed season year with a per-season page, newest first. */
+/** Every regular-complete season year with a per-season page, newest first. */
 export async function getIncludedSeasonYears(): Promise<number[]> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("seasons")
-    .select("year, is_locked, exclude_from_alltime")
+    .select("id, year, is_locked, exclude_from_alltime, regular_weeks")
     .order("year", { ascending: false });
   if (error) throw error;
-  return (data ?? [])
-    .filter((s) => s.is_locked && !s.exclude_from_alltime)
-    .map((s) => s.year);
+  const eligible = (data ?? []).filter((s) => !s.exclude_from_alltime);
+  const years = await loadPoolYears(eligible);
+  return eligible.filter((s) => years.regularCompleteYears.has(s.year)).map((s) => s.year);
 }
 
 /** Some context blobs carry an `opponentFranchiseId` (single-week
@@ -301,6 +302,25 @@ export interface LeaderboardRowDisplay extends LeaderboardEntry {
   managerName: string;
 }
 
+/** Load the shared regular-complete/locked season pools. Only unlocked
+ * seasons need their matchups read: a locked season is already complete by
+ * definition, so no query runs at all once every included season is locked. */
+export async function loadPoolYears(seasons: PoolSeason[]): Promise<PoolYears> {
+  const unlocked = seasons.filter((s) => !s.is_locked);
+  if (unlocked.length === 0) return poolYears(seasons, []);
+  const supabase = createClient();
+  const seasonIds = unlocked.map((s) => s.id);
+  const rows = await fetchAllRows((from, to) =>
+    supabase
+      .from("matchups")
+      .select("season_id, week, is_final, home_score, away_score")
+      .in("season_id", seasonIds)
+      .order("id")
+      .range(from, to),
+  );
+  return poolYears(seasons, rows);
+}
+
 /**
  * Builds TeamWeekResult[] for the given seasons, the same way
  * scripts/compute-records.mjs's loadTeamWeekResults does: winners-bracket
@@ -354,16 +374,14 @@ export async function getAllTimeLeaderboards(
 ): Promise<Map<string, LeaderboardRowDisplay[]>> {
   const supabase = createClient();
   const [{ data: seasons, error }, franchiseNames] = await Promise.all([
-    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime"),
+    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime, regular_weeks"),
     getFranchiseNames(),
   ]);
   if (error) throw error;
   const weeklyEligible = (seasons ?? []).filter((s) => !s.exclude_from_alltime);
-  const completed = weeklyEligible.filter((s) => s.is_locked);
 
-  const completedGames = await loadTeamWeekResults(completed);
-  const weeklyGames =
-    completed.length === weeklyEligible.length ? completedGames : await loadTeamWeekResults(weeklyEligible);
+  const weeklyGames = await loadTeamWeekResults(weeklyEligible);
+  const completedGames = seasonTotalGames(weeklyGames, await loadPoolYears(weeklyEligible));
   const boards = allTimeLeaderboards(completedGames, weeklyGames);
 
   const out = new Map<string, LeaderboardRowDisplay[]>();
@@ -443,19 +461,21 @@ export interface ComputedRecordEntry {
 
 /**
  * Career points, worst win percentage and lowest playoff run: ranked at
- * build time from locked, non-excluded seasons (see
- * `seasons.exclude_from_alltime`), the same games the stored career and
- * playoff records use. They have no record_results row.
+ * build time from non-excluded seasons (see `seasons.exclude_from_alltime`)
+ * through the shared season-total pool: regular-season games count once
+ * their season is regular-complete, playoff games once it is locked. They
+ * have no record_results row.
  */
 export async function getComputedRecords(): Promise<ComputedRecordEntry[]> {
   const supabase = createClient();
   const [{ data: seasons, error }, franchiseNames] = await Promise.all([
-    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime"),
+    supabase.from("seasons").select("id, year, is_locked, exclude_from_alltime, regular_weeks"),
     getFranchiseNames(),
   ]);
   if (error) throw error;
-  const completed = (seasons ?? []).filter((s) => s.is_locked && !s.exclude_from_alltime);
-  const boards = computedLeaderboards(await loadTeamWeekResults(completed));
+  const eligible = (seasons ?? []).filter((s) => !s.exclude_from_alltime);
+  const pool = seasonTotalGames(await loadTeamWeekResults(eligible), await loadPoolYears(eligible));
+  const boards = computedLeaderboards(pool);
   return COMPUTED_RECORDS.map((definition) => toComputedEntry(definition, boards.get(definition.key) ?? [], franchiseNames));
 }
 
