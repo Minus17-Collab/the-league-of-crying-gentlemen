@@ -109,6 +109,23 @@ export function playoffLineIndex(
   return rows.some((r) => r.playoffSeed != null) ? null : playoffTeams;
 }
 
+/** H1b: the featured week is a playoff week whose games have no bracket
+ * tag yet -- the sync stores them with playoff_bracket = null until it
+ * assigns the bracket. is_playoff is unreliable here (false before the
+ * sync fix, true after it), so only the bracket column decides. A week
+ * with no games at all is empty, not untagged. */
+export function playoffTagsMissing(
+  weekGames: readonly { playoffBracket: string | null }[],
+  week: number,
+  regularWeeks: number,
+): boolean {
+  return (
+    week > regularWeeks &&
+    weekGames.length > 0 &&
+    weekGames.every((g) => g.playoffBracket == null)
+  );
+}
+
 /** "Lucas Grant" -> "Lucas" for the tight matchup rows. */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "";
