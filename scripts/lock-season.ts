@@ -2,7 +2,7 @@
  * Lock a finished season (plan P4a, owner decision Q4 — automatic
  * detection, owner-approved lock). Plan P4c: a lock also creates the
  * next season — an unlocked `seasons` row must always exist for
- * pickSyncSeason, and without one the sync fails three times a week.
+ * pickSyncSeason, and without one the sync fails on every scheduled run.
  *
  *   node --env-file=.env.local scripts/lock-season.ts --year 2026
  *       Preview only: prints the canLock gate results and what would

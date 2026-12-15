@@ -37,8 +37,8 @@ plan and current phase status.
      (`output: "export"` in `next.config.ts`), so new rows in Supabase are
      invisible on thecryinggents.org until something rebuilds and
      republishes the HTML.
-   - `.github/workflows/sync.yml` runs `scripts/sync-espn.mjs` three times a
-     week — Fridays 6:00 AM, Mondays 1:00 AM, and Tuesdays 1:00 AM, all US
+   - `.github/workflows/sync.yml` runs `scripts/sync-espn.mjs` twice a
+     week — Fridays 6:00 AM and Tuesdays 6:00 AM, all US
      Eastern. Actions cron is UTC-only and DST-blind, so each target time
      registers both UTC offsets; the job identifies which one is currently
      active by checking `TZ=America/New_York date +%Z` (EDT vs EST) against
