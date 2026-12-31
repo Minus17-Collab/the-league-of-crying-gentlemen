@@ -32,6 +32,12 @@ on:
     - cron: "0 6 * * 2"   # 1am EST Tue (UTC-5) -> 06:00 UTC Tue
   workflow_dispatch: {}
 
+# Queue, don't cancel, overlapping sync runs: a scheduled run landing on
+# top of a manual one (or vice versa) should wait, not abort mid-write.
+concurrency:
+  group: espn-sync
+  cancel-in-progress: false
+
 permissions:
   contents: read
   actions: write  # needed to trigger deploy.yml (site rebuild) below
@@ -84,6 +90,21 @@ jobs:
           ESPN_SWID: ${{ secrets.ESPN_SWID }}
           ESPN_S2: ${{ secrets.ESPN_S2 }}
 
+      # Keep the raw ESPN JSON for 90 days for debugging/replay. The sync
+      # strips members, owners, primaryOwner and memberId from archived payloads before
+      # writing (sanitizeEspnPayload) — the repo is public, so are
+      # artifacts.
+      - name: Upload raw ESPN payloads
+        uses: actions/upload-artifact@v4
+        if: always() && env.SKIP != 'true'
+        with:
+          name: espn-raw-${{ github.run_id }}
+          # Only this run's timestamped payloads; committed files such as
+          # settings-teams.json still hold member names.
+          path: data/espn-raw/*/*Z-*.json
+          retention-days: 90
+          if-no-files-found: ignore
+
       - run: node scripts/compute-records.mjs
         if: env.SKIP != 'true'
         env:
@@ -122,6 +143,22 @@ jobs:
           fi
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           payload=$(jq -n --arg content "✅ **ESPN sync succeeded, site rebuild triggered** — $run_url" '{content: $content}')
+          curl -sf -X POST -H "Content-Type: application/json" -d "$payload" "$DISCORD_WEBHOOK_URL"
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_UPDATES }}
+
+      # A partial run exits 0 (records + rebuild still run), so it needs
+      # its own notice: the script writes SYNC_STATUS=partial to
+      # $GITHUB_ENV and this step picks it up.
+      - name: Notify Discord on partial sync
+        if: always() && env.SKIP != 'true' && env.SYNC_STATUS == 'partial'
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_UPDATES secret not set — skipping Discord notification."
+            exit 0
+          fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          payload=$(jq -n --arg content "⚠️ **ESPN sync partially failed** — some steps wrote nothing; check the sync_runs row. $run_url" '{content: $content}')
           curl -sf -X POST -H "Content-Type: application/json" -d "$payload" "$DISCORD_WEBHOOK_URL"
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_UPDATES }}

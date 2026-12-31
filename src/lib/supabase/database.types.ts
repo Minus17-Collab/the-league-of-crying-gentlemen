@@ -928,6 +928,7 @@ export type Database = {
         Row: {
           counterparty_team_id: string | null
           details: Json | null
+          external_id: string | null
           faab_spent: number | null
           id: string
           occurred_at: string
@@ -939,6 +940,7 @@ export type Database = {
         Insert: {
           counterparty_team_id?: string | null
           details?: Json | null
+          external_id?: string | null
           faab_spent?: number | null
           id?: string
           occurred_at: string
@@ -950,6 +952,7 @@ export type Database = {
         Update: {
           counterparty_team_id?: string | null
           details?: Json | null
+          external_id?: string | null
           faab_spent?: number | null
           id?: string
           occurred_at?: string
@@ -992,7 +995,19 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      sync_replace_stat_lines: {
+        Args: { p_rows: Json; p_week: number; p_year: number }
+        Returns: undefined
+      }
+      sync_replace_week: {
+        Args: {
+          p_lineups?: Json
+          p_matchups?: Json
+          p_season: string
+          p_week: number
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
