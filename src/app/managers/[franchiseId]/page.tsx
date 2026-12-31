@@ -9,6 +9,7 @@ import {
   getManagerDetail,
   getManagers,
   getLeagueAveragePointsForBySeason,
+  type ManagerDetail,
   type ManagerDraftPick,
 } from "@/lib/data/league";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
@@ -154,15 +155,11 @@ export default async function ManagerDetailPage({
           <StatCard label="Playoff Wins" value={String(manager.playoffWins)} />
           <StatCard label="Players Rostered" value={String(manager.uniquePlayersRostered)} />
           <StatCard label="#1 Overall Picks" value={String(manager.numberOneOverallPicks)} />
-          {manager.favoritePlayer && (
+          {manager.favoritePlayers.length > 0 && (
             <StatCard
-              label="Favorite Player"
-              value={manager.favoritePlayer.name}
-              sub={`${manager.favoritePlayer.position} · ${manager.favoritePlayer.starts} starts${
-                manager.favoritePlayer.seasons.length > 1
-                  ? ` across ${manager.favoritePlayer.seasons.join(" & ")}`
-                  : ""
-              }`}
+              label={manager.favoritePlayers.length > 1 ? "Favorite Players" : "Favorite Player"}
+              value={manager.favoritePlayers.map((p) => p.name).join(" & ")}
+              sub={favoritePlayersSub(manager.favoritePlayers)}
             />
           )}
         </div>
@@ -295,6 +292,18 @@ export default async function ManagerDetailPage({
       </section>
     </div>
   );
+}
+
+function favoritePlayersSub(players: ManagerDetail["favoritePlayers"]): string {
+  const first = players[0];
+  if (first == null) return "";
+  if (players.length > 1) {
+    const positions = [...new Set(players.map((p) => p.position))].join(" & ");
+    return `${positions} · ${first.starts} starts each`;
+  }
+  return `${first.position} · ${first.starts} starts${
+    first.seasons.length > 1 ? ` across ${first.seasons.join(" & ")}` : ""
+  }`;
 }
 
 function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {

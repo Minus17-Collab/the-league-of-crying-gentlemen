@@ -2,8 +2,10 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ManagerPhoto } from "@/components/ManagerPhoto";
 import { AccoladeBadges } from "@/components/AccoladeBadges";
+import { Disclosure } from "@/components/Disclosure";
 import { countsFor, getAccolades, type AccoladesResult } from "@/lib/data/accolades";
-import { getManagers } from "@/lib/data/league";
+import { getManagers, type Manager } from "@/lib/data/league";
+import { formatOrdinal } from "@/lib/managers/summary";
 import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
 
 export const metadata: Metadata = {
@@ -11,32 +13,71 @@ export const metadata: Metadata = {
   description: "All-time manager roster and career records.",
 };
 
-function ManagerBanner({
+function cardEyebrow(manager: Manager): string {
+  const first = manager.seasonsActive[0];
+  const last = manager.seasonsActive[manager.seasonsActive.length - 1];
+  if (manager.inferredRetiredAfterSeason == null) {
+    return first == null ? "Active" : `Since ${first}`;
+  }
+  if (first == null) return "Retired";
+  return first === last ? `${first} · Retired` : `${first}–${last} · Retired`;
+}
+
+function ManagerCard({
   manager,
   accolades,
 }: {
-  manager: Awaited<ReturnType<typeof getManagers>>[number];
+  manager: Manager;
   accolades: AccoladesResult;
 }) {
+  const retired = manager.inferredRetiredAfterSeason != null;
+  const { wins, losses, ties } = manager.record;
 
   return (
     <Link
       href={`/managers/${manager.franchiseId}`}
-      className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 text-center transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
+      data-testid="manager-card"
+      className={`group flex flex-col rounded-xl border border-gold-500/25 bg-charcoal-700 p-5 transition hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-lg hover:shadow-black/30 ${
+        retired ? "opacity-80 hover:opacity-100" : ""
+      }`}
     >
-      <ManagerPhoto src={managerPhotoSrc(manager.name)} alt={manager.name} initials={managerInitials(manager.name)} />
-      <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
-        {manager.name}
+      <div className="flex items-center gap-4">
+        <ManagerPhoto
+          src={managerPhotoSrc(manager.name)}
+          alt={manager.name}
+          initials={managerInitials(manager.name)}
+        />
+        <div className="min-w-0">
+          <div className="text-[11px] uppercase tracking-widest text-gold-400">
+            {cardEyebrow(manager)}
+          </div>
+          <div className="font-subheading text-lg text-ivory">{manager.name}</div>
+        </div>
+      </div>
+      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] uppercase tracking-widest text-gold-400">Record</span>
+          <span className="text-sm font-medium tabular-nums text-ivory" data-testid="manager-record">
+            {wins}-{losses}{ties > 0 ? `-${ties}` : ""}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] uppercase tracking-widest text-gold-400">Titles</span>
+          <span className="text-sm font-medium tabular-nums text-ivory">{manager.titles}</span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] uppercase tracking-widest text-gold-400">Best finish</span>
+          <span className="text-sm font-medium tabular-nums text-ivory">
+            {formatOrdinal(manager.bestFinish)}
+          </span>
+        </div>
+      </div>
+      <div className="mt-4 [&_.accolade-badges]:justify-start">
+        <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} size="sm" />
+      </div>
+      <span className="mt-auto pt-3 text-xs text-ivory/40 transition group-hover:text-gold-300">
+        View career →
       </span>
-      <AccoladeBadges counts={countsFor(accolades, manager.franchiseId)} size="sm" />
-      <span className="text-xs text-ivory/75">
-        Seasons: {manager.seasonsActive.join(", ")}
-      </span>
-      {manager.inferredRetiredAfterSeason ? (
-        <span className="text-xs text-ivory/60">Left after {manager.inferredRetiredAfterSeason}</span>
-      ) : (
-        <span className="text-xs font-medium text-gold-400">Active</span>
-      )}
     </Link>
   );
 }
@@ -45,17 +86,13 @@ function ManagerGrid({
   managers,
   accolades,
 }: {
-  managers: Awaited<ReturnType<typeof getManagers>>;
+  managers: Manager[];
   accolades: AccoladesResult;
 }) {
   return (
-    <div className="flex flex-wrap justify-center gap-6">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {managers.map((manager) => (
-        <ManagerBanner
-          key={manager.franchiseId}
-          manager={manager}
-          accolades={accolades}
-        />
+        <ManagerCard key={manager.franchiseId} manager={manager} accolades={accolades} />
       ))}
     </div>
   );
@@ -70,10 +107,15 @@ export default async function ManagersPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="font-heading text-3xl tracking-wide text-gold-300">Managers</h1>
-      <p className="max-w-2xl text-sm text-ivory">
-        Timeline inferred from ESPN membership per season. A manager who inherits another owner&apos;s
-        ESPN team slot is tracked as a separate franchise, not a continuation.
+      <p className="max-w-2xl text-sm text-ivory/75">
+        Every gentleman who has ever cried in this league, and the receipts.
       </p>
+      <Disclosure summary="How managers are tracked">
+        <p>
+          Timeline inferred from ESPN membership per season. A manager who inherits another
+          owner&apos;s ESPN team slot is tracked as a separate franchise, not a continuation.
+        </p>
+      </Disclosure>
 
       <section className="flex flex-col gap-3">
         <h2 className="font-subheading text-lg text-gold-300">Active</h2>

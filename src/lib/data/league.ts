@@ -14,6 +14,12 @@
  */
 
 import { createClient } from "@/lib/supabase/public";
+import {
+  careerTotals,
+  isWinnersBracketWin,
+  pickFavorites,
+  type CareerSeasonRow,
+} from "@/lib/managers/summary";
 import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
 
 export interface Manager {
@@ -21,6 +27,9 @@ export interface Manager {
   name: string;
   seasonsActive: number[];
   inferredRetiredAfterSeason: number | null;
+  record: { wins: number; losses: number; ties: number };
+  titles: number;
+  bestFinish: number | null;
 }
 
 export interface TeamSeasonRecord {
@@ -96,7 +105,7 @@ export interface ManagerDetail {
   topScorers: ManagerTopScorer[];
   bestDraftPicks: ManagerDraftPick[];
   worstDraftPicks: ManagerDraftPick[];
-  favoritePlayer: { playerId: string; name: string; position: string; starts: number; seasons: number[] } | null;
+  favoritePlayers: { playerId: string; name: string; position: string; starts: number; seasons: number[] }[];
   rivalries: ManagerRivalry[];
   seasonTrend: ManagerSeasonPoint[];
 }
@@ -198,7 +207,7 @@ export async function getManagers(): Promise<Manager[]> {
   const supabase = createClient();
   const [franchisesRes, teamsRes, seasonsRes] = await Promise.all([
     supabase.from("franchises").select("id, display_name, retired_season"),
-    supabase.from("teams").select("franchise_id, season_id"),
+    supabase.from("teams").select("franchise_id, season_id, wins, losses, ties, final_rank"),
     supabase.from("seasons").select("id, year"),
   ]);
   if (franchisesRes.error) throw franchisesRes.error;
@@ -207,12 +216,17 @@ export async function getManagers(): Promise<Manager[]> {
 
   const yearBySeasonId = new Map((seasonsRes.data ?? []).map((s) => [s.id, s.year]));
   const seasonsByFranchise = new Map<string, Set<number>>();
+  const teamsByFranchise = new Map<string, CareerSeasonRow[]>();
   for (const t of teamsRes.data ?? []) {
     const year = yearBySeasonId.get(t.season_id);
-    if (year === undefined) continue;
-    const set = seasonsByFranchise.get(t.franchise_id) ?? new Set<number>();
-    set.add(year);
-    seasonsByFranchise.set(t.franchise_id, set);
+    if (year !== undefined) {
+      const set = seasonsByFranchise.get(t.franchise_id) ?? new Set<number>();
+      set.add(year);
+      seasonsByFranchise.set(t.franchise_id, set);
+    }
+    const rows = teamsByFranchise.get(t.franchise_id) ?? [];
+    rows.push(t);
+    teamsByFranchise.set(t.franchise_id, rows);
   }
 
   return (franchisesRes.data ?? [])
@@ -221,6 +235,7 @@ export async function getManagers(): Promise<Manager[]> {
       name: f.display_name,
       seasonsActive: [...(seasonsByFranchise.get(f.id) ?? [])].sort((a, b) => a - b),
       inferredRetiredAfterSeason: f.retired_season,
+      ...careerTotals(teamsByFranchise.get(f.id) ?? []),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -529,7 +544,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
       topScorers: [],
       bestDraftPicks: [],
       worstDraftPicks: [],
-      favoritePlayer: null,
+      favoritePlayers: [],
       rivalries: [],
       seasonTrend: [],
     };
@@ -554,7 +569,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
       fetchAllRows((from, to) =>
         supabase
           .from("matchups")
-          .select("home_team_id, away_team_id, home_score, away_score, is_playoff")
+          .select("home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket")
           .eq("is_playoff", true)
           .in("season_id", seasonIds)
           .order("id")
@@ -628,16 +643,11 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
   const championships = finalRanks.filter((r) => r === 1).length;
   const playoffAppearances = teams.filter((t) => t.playoff_seed != null).length;
 
-  // Playoff wins
+  // Playoff wins: Winners Bracket games only (playoff_bracket = 'winners'),
+  // the same scope as the Playoff Trips accolade — consolation games don't
+  // count.
   const teamIdSet = new Set(teamIds);
-  const playoffWins = matchups.filter((m) => {
-    const homeIsUs = teamIdSet.has(m.home_team_id);
-    const awayIsUs = teamIdSet.has(m.away_team_id);
-    if (!homeIsUs && !awayIsUs) return false;
-    if (m.home_score == null || m.away_score == null) return false;
-    if (homeIsUs) return m.home_score > m.away_score;
-    return m.away_score > m.home_score;
-  }).length;
+  const playoffWins = matchups.filter((m) => isWinnersBracketWin(m, teamIdSet)).length;
 
   // Roster turnover + strongest position + top scorers
   const uniquePlayersRostered = new Set(lineupEntries.map((e) => e.player_id)).size;
@@ -698,24 +708,21 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
       seasonsStartedByPlayer.set(entry.player_id, set);
     }
   }
-  const favoritePlayerEntry = [...startsByPlayer.entries()].sort(
-    (a, b) =>
-      b[1] - a[1] ||
-      (playerById.get(a[0])?.full_name ?? "").localeCompare(playerById.get(b[0])?.full_name ?? ""),
-  )[0];
-  const favoritePlayer = favoritePlayerEntry
-    ? (() => {
-        const [playerId, starts] = favoritePlayerEntry;
-        const player = playerById.get(playerId);
-        return {
-          playerId,
-          name: player?.full_name ?? "Unknown",
-          position: player?.position ?? "Unknown",
-          starts,
-          seasons: [...(seasonsStartedByPlayer.get(playerId) ?? [])].sort((a, b) => a - b),
-        };
-      })()
-    : null;
+  // Every player tied at the top start count — a tie shows both (owner
+  // decision 2026-12-11), sorted by name via pickFavorites.
+  const favoritePlayers = pickFavorites(
+    startsByPlayer,
+    (playerId) => playerById.get(playerId)?.full_name ?? "",
+  ).map((playerId) => {
+    const player = playerById.get(playerId);
+    return {
+      playerId,
+      name: player?.full_name ?? "Unknown",
+      position: player?.position ?? "Unknown",
+      starts: startsByPlayer.get(playerId) ?? 0,
+      seasons: [...(seasonsStartedByPlayer.get(playerId) ?? [])].sort((a, b) => a - b),
+    };
+  });
 
   // #1 overall picks
   const numberOneOverallPicks = draftPicks.filter((p) => p.overall_pick === 1).length;
@@ -808,7 +815,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
     topScorers,
     bestDraftPicks,
     worstDraftPicks,
-    favoritePlayer,
+    favoritePlayers,
     rivalries,
     seasonTrend,
   };
