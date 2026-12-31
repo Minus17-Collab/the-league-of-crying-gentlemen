@@ -1,0 +1,1439 @@
+diff --git a/src/app/draft/page.tsx b/src/app/draft/page.tsx
+index dee0596..84e24f5 100644
+--- a/src/app/draft/page.tsx
++++ b/src/app/draft/page.tsx
+@@ -14,7 +14,7 @@ export default async function DraftPage() {
+   if (years.length === 0) {
+     return (
+       <div className="flex flex-col gap-6">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Draft History</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Draft History</h1>
+         <p className="text-sm text-ivory/75">No draft data has been recorded yet.</p>
+       </div>
+     );
+@@ -23,7 +23,7 @@ export default async function DraftPage() {
+   return (
+     <div className="flex flex-col gap-6">
+       <div>
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Draft History</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Draft History</h1>
+         <p className="mt-2 max-w-2xl text-sm text-ivory">
+           Value over expected (VOE) regrade and market-ADP draft-night grades. Picks with no
+           player name were either keeper picks or have not yet been resolved to a player record.
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 28b37f5..1534fe4 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -103,16 +103,30 @@ body {
+   font-family: var(--font-body), Georgia, serif;
+ }
+ 
+-h1,
+-h2,
+-h3 {
+-  font-family: var(--font-subheading), Georgia, serif;
++/* In @layer base so utilities like `font-heading` on an <h1> can override
++ * it. Unlayered, this rule beat every Tailwind utility and page titles
++ * never got the Cinzel heading font they ask for. */
++@layer base {
++  h1,
++  h2,
++  h3 {
++    font-family: var(--font-subheading), Georgia, serif;
++  }
+ }
+ 
+-/* Focus visibility for keyboard navigation */
+-:focus-visible {
+-  outline: 2px solid var(--color-amber);
+-  outline-offset: 2px;
++/* Focus visibility for keyboard navigation. In @layer base so a
++ * component's own focus-visible utilities can replace it. */
++@layer base {
++  :focus-visible {
++    outline: 2px solid var(--color-amber);
++    outline-offset: 2px;
++  }
++
++  /* Keep anchor targets (e.g. the skip link's #main) clear of the
++   * sticky header. */
++  html {
++    scroll-padding-top: 5rem;
++  }
+ }
+ 
+ /* Respect user motion preferences */
+diff --git a/src/app/h2h/page.tsx b/src/app/h2h/page.tsx
+index 281d796..63ec027 100644
+--- a/src/app/h2h/page.tsx
++++ b/src/app/h2h/page.tsx
+@@ -20,7 +20,7 @@ export default async function HeadToHeadPage() {
+   if (rows.length === 0) {
+     return (
+       <div className="flex flex-col gap-6">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Head-to-Head</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Head-to-Head</h1>
+         <p className="text-sm text-ivory/75">No regular season matchups recorded yet.</p>
+       </div>
+     );
+@@ -29,7 +29,7 @@ export default async function HeadToHeadPage() {
+   return (
+     <div className="flex flex-col gap-6">
+       <div>
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Head-to-Head</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Head-to-Head</h1>
+       </div>
+ 
+       <HeadToHeadMatrix rows={rows} disclaimer={DISCLAIMER} />
+diff --git a/src/app/hall-of-fame/page.tsx b/src/app/hall-of-fame/page.tsx
+index 16d3834..6e64eb7 100644
+--- a/src/app/hall-of-fame/page.tsx
++++ b/src/app/hall-of-fame/page.tsx
+@@ -21,7 +21,7 @@ export default async function HallOfFame() {
+   return (
+     <div className="flex flex-col gap-10">
+       <div>
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">Hall of Fame</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">Hall of Fame</h1>
+         <p className="mt-2 max-w-2xl text-sm text-ivory">
+           Champions, record holders, and the league&apos;s most memorable moments. Established 2023.
+         </p>
+diff --git a/src/app/history/2023/page.tsx b/src/app/history/2023/page.tsx
+index fe444d7..fb18fe3 100644
+--- a/src/app/history/2023/page.tsx
++++ b/src/app/history/2023/page.tsx
+@@ -1,6 +1,6 @@
+-import Link from "next/link";
+ import type { Metadata } from "next";
+-import { getFoundingSeason } from "@/lib/data/league";
++import { getFoundingSeason, getSeasons } from "@/lib/data/league";
++import { SeasonHeader, formatChips } from "@/components/SeasonHeader";
+ 
+ export const metadata: Metadata = {
+   title: "2023 Founding Season",
+@@ -12,11 +12,11 @@ function fmt(n: number | null, digits = 1): string {
+ }
+ 
+ export default async function FoundingSeasonPage() {
+-  const season = await getFoundingSeason();
++  const [season, seasons] = await Promise.all([getFoundingSeason(), getSeasons()]);
+   if (!season) {
+     return (
+       <div className="flex flex-col gap-6">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">2023 Founding Season</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">2023 Founding Season</h1>
+         <p className="text-sm text-ivory/75">2023 data is not available yet.</p>
+       </div>
+     );
+@@ -24,12 +24,7 @@ export default async function FoundingSeasonPage() {
+ 
+   return (
+     <div className="flex flex-col gap-8">
+-      <div className="flex items-center justify-between">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">2023 Founding Season</h1>
+-        <Link href="/history" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber">
+-          All seasons
+-        </Link>
+-      </div>
++      <SeasonHeader year={2023} seasons={seasons} status="founding" chips={formatChips(season.format)} />
+ 
+       <div className="rounded-lg border-2 border-amber/40 bg-charcoal-700 p-5">
+         <h2 className="font-subheading text-lg text-amber">A different league, briefly</h2>
+@@ -40,14 +35,6 @@ export default async function FoundingSeasonPage() {
+         </p>
+       </div>
+ 
+-      {season.format && (
+-        <p className="text-sm text-ivory">
+-          {season.format.teamCount} teams · {season.format.matchupPeriodCount} regular season weeks ·{" "}
+-          top {season.format.playoffTeamCount} made playoffs ·{" "}
+-          {season.format.draftType?.toLowerCase() ?? "unknown"} draft · {season.format.keeperCount ?? 0} keepers
+-        </p>
+-      )}
+-
+       <section className="flex flex-col gap-3">
+         <h2 className="font-subheading text-lg text-gold-400">Final Standings</h2>
+         <table className="w-full border-collapse overflow-hidden rounded-lg border border-gold-500/30 bg-charcoal-700 text-sm text-ivory">
+diff --git a/src/app/history/[year]/page.tsx b/src/app/history/[year]/page.tsx
+index 578d529..16600d8 100644
+--- a/src/app/history/[year]/page.tsx
++++ b/src/app/history/[year]/page.tsx
+@@ -6,9 +6,15 @@ import {
+   getStandings,
+   getFormat,
+   getPlayoffBracket,
++  getMostRecentCompletedSeason,
++  getSeasonWeeks,
+   type PlayoffMatchup,
++  type TeamSeasonRecord,
+ } from "@/lib/data/league";
+ import { SortableStandings } from "@/components/SortableStandings";
++import { ManagerPhoto } from "@/components/ManagerPhoto";
++import { SeasonHeader, formatChips, FOUNDING_SEASON, type SeasonStatus } from "@/components/SeasonHeader";
++import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+ 
+ export async function generateStaticParams() {
+   const seasons = await getSeasons();
+@@ -28,11 +34,16 @@ export async function generateMetadata({
+ }
+ 
+ // The winners bracket is a clean single-elimination tree (no consolation
+-// games mixed in), so its rounds can be named by position.
+-function winnersRoundLabel(roundIndex: number, roundCount: number): string {
+-  if (roundIndex === roundCount - 1) return "Championship";
+-  if (roundCount - roundIndex === 2) return "Semifinals";
+-  if (roundCount - roundIndex === 3) return "Quarterfinals";
++// games mixed in), so its rounds can be named by how far they are from the
++// final. The round count comes from the bracket size, not from the rounds
++// stored so far, so a bracket that has only played its first round still
++// labels it correctly mid-playoffs.
++function winnersRoundLabel(round: PlayoffMatchup[], roundIndex: number, totalRounds: number): string {
++  if (round.some((m) => m.isChampionship)) return "Championship";
++  const fromFinal = totalRounds - 1 - roundIndex;
++  if (fromFinal === 0) return "Championship";
++  if (fromFinal === 1) return "Semifinals";
++  if (fromFinal === 2) return "Quarterfinals";
+   return `Round ${roundIndex + 1}`;
+ }
+ 
+@@ -49,41 +60,89 @@ function MatchupCard({ matchup }: { matchup: PlayoffMatchup }) {
+   const highScore = Math.max(matchup.home?.score ?? -Infinity, matchup.away?.score ?? -Infinity);
+   return (
+     <div
+-      className={`flex flex-col gap-2 rounded-lg border bg-charcoal-700 p-3 text-sm ${
+-        matchup.isChampionship ? "border-2 border-gold-500" : "border-gold-500/30"
++      className={`matchup-card flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-lg border text-sm ${
++        matchup.isChampionship
++          ? "border-2 border-gold-400 bg-gradient-to-br from-gold-500/20 to-charcoal-700 shadow-lg shadow-gold-500/10"
++          : "border-gold-500/25 bg-charcoal-700"
+       }`}
+     >
+-      {[matchup.home, matchup.away].map((team, k) =>
+-        team ? (
++      {matchup.isChampionship && (
++        <div className="bg-gold-500/15 px-3 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-300">
++          <span aria-hidden="true">🏆</span> Championship
++        </div>
++      )}
++      {[matchup.home, matchup.away].map((team, k) => {
++        const won = matchup.isFinal && team?.score != null && team.score === highScore;
++        return team ? (
+           <div
+             key={k}
+-            className={`flex items-center justify-between ${
+-              matchup.isFinal && team.score !== null && team.score === highScore
+-                ? "font-semibold text-ivory"
+-                : "text-ivory/75"
++            className={`flex items-center justify-between gap-3 px-3 py-2 ${
++              won ? "bg-gold-500/10 font-semibold text-ivory" : "text-ivory/60"
+             }`}
+           >
+-            <span>
+-              {team.seed != null && <span className="text-ivory/60">#{team.seed}</span>}{" "}
++            <span className="flex min-w-0 items-center gap-2">
++              {team.seed != null && (
++                <span className="w-6 shrink-0 text-xs tabular-nums text-ivory/40">#{team.seed}</span>
++              )}
+               <Link
+                 href={`/managers/${team.franchiseId}`}
+-                className="underline underline-offset-2 hover:text-amber"
++                className="truncate hover:text-amber hover:underline"
+               >
+                 {team.managerName}
+               </Link>
++              {won && matchup.isChampionship && <span role="img" aria-label="Champion">👑</span>}
++            </span>
++            <span className={`tabular-nums ${won ? "text-gold-300" : ""}`}>
++              {team.score != null ? team.score.toFixed(1) : "—"}
+             </span>
+-            <span>{team.score != null ? team.score.toFixed(1) : "—"}</span>
+           </div>
+         ) : (
+-          <div key={k} className="text-ivory/60">
++          <div key={k} className="px-3 py-2 italic text-ivory/40">
+             Bye
+           </div>
+-        ),
+-      )}
++        );
++      })}
+     </div>
+   );
+ }
+ 
++function SectionHeading({ id, title, blurb }: { id: string; title: string; blurb?: string }) {
++  return (
++    <div id={id} className="flex flex-col gap-1">
++      <h2 className="font-subheading text-2xl text-gold-400">{title}</h2>
++      {blurb && <p className="text-sm text-ivory/60">{blurb}</p>}
++    </div>
++  );
++}
++
++function Podium({ standings }: { standings: TeamSeasonRecord[] }) {
++  const places = [
++    { rank: 2, label: "Runner-up", icon: "🥈" },
++    { rank: 3, label: "Third place", icon: "🥉" },
++  ];
++  return (
++    <ul className="flex flex-col gap-2">
++      {places.map(({ rank, label, icon }) => {
++        const t = standings.find((s) => s.finalRank === rank);
++        if (!t) return null;
++        return (
++          <li key={rank} className="flex items-center gap-3 rounded-lg border border-gold-500/15 bg-charcoal-800/50 px-4 py-2.5">
++            <span className="text-lg" aria-hidden="true">
++              {icon}
++            </span>
++            <div className="min-w-0">
++              <div className="text-[11px] uppercase tracking-widest text-ivory/50">{label}</div>
++              <div className="truncate text-sm text-ivory">
++                {t.name.trim()} <span className="text-ivory/50">· {t.managerName}</span>
++              </div>
++            </div>
++          </li>
++        );
++      })}
++    </ul>
++  );
++}
++
+ export default async function SeasonHistory({
+   params,
+ }: {
+@@ -101,40 +160,125 @@ export default async function SeasonHistory({
+     notFound();
+   }
+ 
++  const [seasons, latestCompleted, weeks] = await Promise.all([
++    getSeasons(),
++    getMostRecentCompletedSeason(),
++    getSeasonWeeks(year),
++  ]);
++  const isFinal = latestCompleted !== null && year <= latestCompleted;
++  const status: SeasonStatus = year === FOUNDING_SEASON ? "founding" : isFinal ? "final" : "in-progress";
++
+   const winnersRounds = groupByWeek(bracket.winners);
+   const consolationRounds = groupByWeek(bracket.consolation);
+   const winnersConsolationRounds = groupByWeek(bracket.winnersConsolation);
++  const totalWinnersRounds = Math.max(
++    winnersRounds.length,
++    format ? Math.ceil(Math.log2(Math.max(format.playoffTeamCount, 2))) : 0,
++  );
++
++  const champion = isFinal ? standings.find((t) => t.finalRank === 1) : undefined;
++  const title = bracket.winners.find((m) => m.isChampionship && m.isFinal);
++  const titleLoser =
++    champion && title
++      ? [title.home, title.away].find((t) => t && t.franchiseId !== champion.franchiseId)
++      : undefined;
++  const titleWinner =
++    champion && title
++      ? [title.home, title.away].find((t) => t && t.franchiseId === champion.franchiseId)
++      : undefined;
++
++  const regularWeeks = format ? weeks.filter((w) => w <= format.matchupPeriodCount) : weeks;
++  const playoffWeeks = format ? weeks.filter((w) => w > format.matchupPeriodCount) : [];
++
++  const jumpLinks = [
++    { href: "#standings", label: "Standings" },
++    ...(winnersRounds.length > 0 ? [{ href: "#playoffs", label: "Playoffs" }] : []),
++    ...(winnersConsolationRounds.length > 0 ? [{ href: "#placement", label: "Placement games" }] : []),
++    ...(consolationRounds.length > 0 ? [{ href: "#consolation", label: "Consolation" }] : []),
++    ...(weeks.length > 0 && year !== FOUNDING_SEASON ? [{ href: "#recaps", label: "Weekly recaps" }] : []),
++  ];
+ 
+   return (
+-    <div className="flex flex-col gap-6">
+-      <div className="flex items-center justify-between">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">{year} Standings</h1>
+-        <Link href="/history" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber">
+-          All seasons
+-        </Link>
+-      </div>
+-
+-      {format && (
+-        <p className="text-sm text-ivory">
+-          {format.teamCount} teams · {format.divisions.map((d) => d.name).join(" / ")} divisions ·{" "}
+-          {format.matchupPeriodCount} regular season weeks · top {format.playoffTeamCount} made
+-          playoffs · {format.draftType?.toLowerCase() ?? "unknown"} draft ·{" "}
+-          {format.keeperCount ?? 0} keepers
+-        </p>
++    <div className="flex flex-col gap-10">
++      <SeasonHeader year={year} seasons={seasons} status={status} chips={formatChips(format)} />
++
++      {champion && (
++        <section
++          aria-label={`${year} champion`}
++          className="champion-hero grid gap-6 rounded-xl border-2 border-gold-400/70 bg-gradient-to-br from-gold-500/25 via-burgundy-900/40 to-charcoal-800 p-6 shadow-xl shadow-black/30 md:grid-cols-[1fr_minmax(0,20rem)] md:items-center"
++        >
++          <div className="flex items-center gap-5">
++            <ManagerPhoto
++              src={managerPhotoSrc(champion.managerName)}
++              alt={champion.managerName}
++              initials={managerInitials(champion.managerName)}
++            />
++            <div className="min-w-0">
++              <div className="font-heading text-xs tracking-[0.3em] text-gold-300">{year} CHAMPION</div>
++              <div className="mt-1 font-heading text-3xl text-gold-200">{champion.name.trim()}</div>
++              <Link
++                href={`/managers/${champion.franchiseId}`}
++                className="mt-1 inline-block font-script text-2xl text-amber hover:text-gold-200"
++              >
++                {champion.managerName}
++              </Link>
++              {titleWinner?.score != null && titleLoser?.score != null && (
++                <p className="mt-2 text-sm text-ivory/75">
++                  Beat {titleLoser.managerName}{" "}
++                  <span className="tabular-nums text-ivory">
++                    {titleWinner.score.toFixed(1)}–{titleLoser.score.toFixed(1)}
++                  </span>{" "}
++                  in the final.
++                </p>
++              )}
++            </div>
++          </div>
++          <Podium standings={standings} />
++        </section>
+       )}
+ 
+-      <SortableStandings standings={standings} />
++      <nav aria-label="On this page" className="jump-links -mt-4 flex flex-wrap gap-2">
++        {jumpLinks.map((l) => (
++          <a
++            key={l.href}
++            href={l.href}
++            className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300"
++          >
++            {l.label}
++          </a>
++        ))}
++      </nav>
++
++      <section className="flex flex-col gap-4">
++        <SectionHeading
++          id="standings"
++          title={isFinal ? "Final standings" : "Standings so far"}
++          blurb={
++            isFinal
++              ? "Click a column to sort. Gold points mark the season's top scorer."
++              : "Ordered by record, then points for. Not official seeding until the season ends."
++          }
++        />
++        <SortableStandings
++          standings={standings}
++          isFinal={isFinal}
++          playoffTeamIds={bracket.winners
++            .flatMap((m) => [m.home?.teamId, m.away?.teamId])
++            .filter((id): id is string => !!id)}
++        />
++      </section>
+ 
+       {winnersRounds.length > 0 && (
+-        <div className="flex flex-col gap-3">
+-          <h2 className="font-subheading text-lg text-gold-400">{year} Playoff Bracket</h2>
++        <section className="flex flex-col gap-4">
++          <SectionHeading id="playoffs" title="Playoff bracket" blurb={format ? `Top ${format.playoffTeamCount} teams, single elimination.` : "Single elimination."} />
+           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+             {winnersRounds.map((round, i) => (
+               <div key={round[0].week} className="flex flex-col gap-3">
+-                <h3 className="text-sm font-medium text-gold-300">
+-                  {winnersRoundLabel(i, winnersRounds.length)}
++                <h3 className="flex items-baseline justify-between border-b border-gold-500/20 pb-1 text-sm font-medium text-gold-300">
++                  {winnersRoundLabel(round, i, totalWinnersRounds)}
++                  <span className="text-xs font-normal text-ivory/40">Week {round[0].week}</span>
+                 </h3>
+-                <div className="flex flex-col gap-3">
++                <div className="flex flex-1 flex-col justify-around gap-3">
+                   {round.map((matchup, j) => (
+                     <MatchupCard key={j} matchup={matchup} />
+                   ))}
+@@ -142,37 +286,75 @@ export default async function SeasonHistory({
+               </div>
+             ))}
+           </div>
+-        </div>
++        </section>
+       )}
+ 
+-      {consolationRounds.length > 0 && (
+-        <div className="flex flex-col gap-3">
+-          <h2 className="font-subheading text-lg text-gold-400">{year} Consolation Bracket</h2>
++      {winnersConsolationRounds.length > 0 && (
++        <section className="flex flex-col gap-4">
++          <SectionHeading
++            id="placement"
++            title="Placement games"
++            blurb="Playoff teams knocked out early, playing for final placement."
++          />
+           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+-            {consolationRounds.map((round) => (
++            {winnersConsolationRounds.map((round) => (
+               <div key={round[0].week} className="flex flex-col gap-3">
++                <h3 className="border-b border-gold-500/20 pb-1 text-xs text-ivory/40">Week {round[0].week}</h3>
+                 {round.map((matchup, j) => (
+                   <MatchupCard key={j} matchup={matchup} />
+                 ))}
+               </div>
+             ))}
+           </div>
+-        </div>
++        </section>
+       )}
+ 
+-      {winnersConsolationRounds.length > 0 && (
+-        <div className="flex flex-col gap-3">
+-          <h2 className="font-subheading text-lg text-gold-400">{year} Winners Consolation Ladder</h2>
++      {consolationRounds.length > 0 && (
++        <section className="flex flex-col gap-4">
++          <SectionHeading
++            id="consolation"
++            title="Consolation bracket"
++            blurb="Teams that missed the playoffs, playing for pride (and to stay out of last)."
++          />
+           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+-            {winnersConsolationRounds.map((round) => (
++            {consolationRounds.map((round) => (
+               <div key={round[0].week} className="flex flex-col gap-3">
++                <h3 className="border-b border-gold-500/20 pb-1 text-xs text-ivory/40">Week {round[0].week}</h3>
+                 {round.map((matchup, j) => (
+                   <MatchupCard key={j} matchup={matchup} />
+                 ))}
+               </div>
+             ))}
+           </div>
+-        </div>
++        </section>
++      )}
++
++      {weeks.length > 0 && year !== FOUNDING_SEASON && (
++        <section className="flex flex-col gap-4">
++          <SectionHeading id="recaps" title="Weekly recaps" blurb="Every matchup, score and blowout, week by week." />
++          <ul className="flex flex-wrap gap-2">
++            {regularWeeks.map((w) => (
++              <li key={w}>
++                <Link
++                  href={`/recap/${year}/${w}`}
++                  className="flex h-10 min-w-14 items-center justify-center rounded-md border border-gold-500/25 bg-charcoal-700 px-3 text-sm tabular-nums text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300"
++                >
++                  Wk {w}
++                </Link>
++              </li>
++            ))}
++            {playoffWeeks.map((w) => (
++              <li key={w}>
++                <Link
++                  href={`/recap/${year}/${w}`}
++                  className="flex h-10 min-w-14 items-center justify-center rounded-md border border-gold-500/50 bg-burgundy-800/60 px-3 text-sm tabular-nums text-gold-300 transition hover:border-gold-300 hover:bg-burgundy-700"
++                >
++                  Wk {w} · Playoffs
++                </Link>
++              </li>
++            ))}
++          </ul>
++        </section>
+       )}
+     </div>
+   );
+diff --git a/src/app/history/page.tsx b/src/app/history/page.tsx
+index d835635..637c4e7 100644
+--- a/src/app/history/page.tsx
++++ b/src/app/history/page.tsx
+@@ -1,51 +1,150 @@
+ import Link from "next/link";
+ import type { Metadata } from "next";
+-import { getSeasons, getFormat, getStandings } from "@/lib/data/league";
++import {
++  getSeasons,
++  getFormat,
++  getStandings,
++  getMostRecentCompletedSeason,
++  type TeamSeasonRecord,
++} from "@/lib/data/league";
++import { ManagerPhoto } from "@/components/ManagerPhoto";
++import { SeasonStatusPill, FOUNDING_SEASON, type SeasonStatus } from "@/components/SeasonHeader";
++import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+ 
+ export const metadata: Metadata = {
+   title: "Season History",
+   description: "Final standings and results for every season.",
+ };
+ 
++
++function record(t: TeamSeasonRecord): string {
++  return `${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ""}`;
++}
++
++function winPct(t: TeamSeasonRecord): number {
++  const games = t.wins + t.losses + t.ties;
++  return games === 0 ? 0 : (t.wins + t.ties / 2) / games;
++}
++
++/** Best regular-season record, points for as the tiebreak. */
++function bestRecord(standings: TeamSeasonRecord[]): TeamSeasonRecord | undefined {
++  return [...standings].sort((a, b) => winPct(b) - winPct(a) || b.pointsFor - a.pointsFor)[0];
++}
++
++function mostPoints(standings: TeamSeasonRecord[]): TeamSeasonRecord | undefined {
++  return [...standings].sort((a, b) => b.pointsFor - a.pointsFor)[0];
++}
++
++function Stat({ label, primary, value }: { label: string; primary?: string; value?: string }) {
++  return (
++    <div className="flex flex-col gap-0.5 px-4 py-3">
++      <dt className="text-[11px] uppercase tracking-widest text-ivory/50">{label}</dt>
++      <dd className="truncate text-sm text-ivory">{primary ?? "—"}</dd>
++      {value && <dd className="text-xs tabular-nums text-gold-400">{value}</dd>}
++    </div>
++  );
++}
++
+ export default async function HistoryIndex() {
+-  const seasons = await getSeasons();
++  const [seasons, latestCompleted] = await Promise.all([
++    getSeasons(),
++    getMostRecentCompletedSeason(),
++  ]);
+   const seasonDetails = await Promise.all(
+     seasons.map(async (season) => {
+-      const [format, standings] = await Promise.all([
+-        getFormat(season),
+-        getStandings(season),
+-      ]);
+-      const champion = standings.find((t) => t.finalRank === 1);
+-      return { season, format, champion };
+-    })
++      const [format, standings] = await Promise.all([getFormat(season), getStandings(season)]);
++      const isFinal = latestCompleted !== null && season <= latestCompleted;
++      const status: SeasonStatus =
++        season === FOUNDING_SEASON ? "founding" : isFinal ? "final" : "in-progress";
++      return {
++        season,
++        format,
++        status,
++        isFinal,
++        champion: isFinal ? standings.find((t) => t.finalRank === 1) : undefined,
++        runnerUp: isFinal ? standings.find((t) => t.finalRank === 2) : undefined,
++        best: bestRecord(standings),
++        points: mostPoints(standings),
++      };
++    }),
+   );
+ 
+   return (
+-    <div className="flex flex-col gap-8">
+-      <h1 className="font-heading text-2xl tracking-wide text-gold-400">League History</h1>
+-      <div className="flex flex-col gap-6">
+-        {seasonDetails.map(({ season, format, champion }) => (
+-          <Link
+-            key={season}
+-            href={`/history/${season}`}
+-            className="flex items-center justify-between rounded-lg border border-gold-500/30 bg-charcoal-700 p-5 text-ivory hover:border-gold-500"
+-          >
+-            <div>
+-              <div className="text-lg font-semibold">{season} Season</div>
+-              <div className="text-sm text-ivory/75">
+-                {format?.teamCount} teams · {format?.playoffTeamCount} playoff spots ·{" "}
+-                {format?.draftType} draft
+-              </div>
+-            </div>
+-            {champion && (
+-              <div className="text-right text-sm">
+-                <div className="font-script text-lg text-amber">Champion</div>
+-                <div className="font-medium">{champion.name.trim()}</div>
+-                <div className="text-ivory/60">{champion.managerName}</div>
++    <div className="flex flex-col gap-10">
++      <header className="flex flex-col gap-2 border-b border-gold-500/20 pb-6">
++        <h1 className="font-heading text-4xl tracking-wide text-gold-300">League History</h1>
++        <p className="max-w-2xl text-sm text-ivory/75">
++          Every season of glory and tears. Pick a season for its final standings, playoff bracket
++          and week-by-week recaps.
++        </p>
++      </header>
++
++      <div className="season-grid grid gap-6 md:grid-cols-2">
++        {seasonDetails.map(({ season, format, status, isFinal, champion, runnerUp, best, points }) => {
++          const headliner = isFinal ? champion : best;
++          return (
++            <Link
++              key={season}
++              href={`/history/${season}`}
++              className={`season-card group flex flex-col overflow-hidden rounded-xl border bg-charcoal-700 shadow-lg shadow-black/20 transition duration-200 hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-xl hover:shadow-black/40 ${
++                isFinal ? "border-gold-500/40" : "border-emerald-400/30"
++              }`}
++            >
++              <div className="flex items-start justify-between gap-4 bg-gradient-to-br from-burgundy-800/70 via-burgundy-900/40 to-transparent px-6 pt-5 pb-4">
++                <div className="flex flex-col gap-2">
++                  <span className="font-heading text-5xl leading-none text-gold-300 transition group-hover:text-gold-200">
++                    {season}
++                  </span>
++                  <SeasonStatusPill status={status} />
++                </div>
++                <span className="mt-1 text-sm text-ivory/50 transition group-hover:text-gold-300">
++                  View season →
++                </span>
+               </div>
+-            )}
+-          </Link>
+-        ))}
++
++              {headliner && (
++                <div className="flex items-center gap-4 px-6 py-4">
++                  <ManagerPhoto
++                    src={managerPhotoSrc(headliner.managerName)}
++                    alt={headliner.managerName}
++                    initials={managerInitials(headliner.managerName)}
++                    size="sm"
++                  />
++                  <div className="min-w-0">
++                    <div className="font-script text-xl leading-tight text-amber">
++                      {isFinal ? "Champion" : "Leading the league"}
++                    </div>
++                    <div className="truncate font-subheading text-lg text-ivory">
++                      {headliner.name.trim()}
++                    </div>
++                    <div className="text-sm text-ivory/60">
++                      {headliner.managerName}
++                      {!isFinal && <span className="tabular-nums"> · {record(headliner)}</span>}
++                    </div>
++                  </div>
++                </div>
++              )}
++
++              <dl className="mt-auto grid grid-cols-3 divide-x divide-gold-500/15 border-t border-gold-500/15 bg-charcoal-800/40">
++                {isFinal ? (
++                  <Stat label="Runner-up" primary={runnerUp?.managerName} />
++                ) : (
++                  <Stat
++                    label="Format"
++                    primary={format ? `${format.teamCount} teams` : undefined}
++                    value={format ? `${format.playoffTeamCount} make playoffs` : undefined}
++                  />
++                )}
++                <Stat label="Best record" primary={best?.managerName} value={best ? record(best) : undefined} />
++                <Stat
++                  label="Most points"
++                  primary={points?.managerName}
++                  value={points ? points.pointsFor.toFixed(1) : undefined}
++                />
++              </dl>
++            </Link>
++          );
++        })}
+       </div>
+     </div>
+   );
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 8982761..a8a7f0d 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -8,6 +8,8 @@ import {
+ } from "next/font/google";
+ import "./globals.css";
+ import { getLastSuccessfulSyncAt } from "@/lib/data/league";
++import Image from "next/image";
++import Link from "next/link";
+ import { NavLink } from "@/components/NavLink";
+ 
+ const SITE_URL = "https://www.thecryinggents.org";
+@@ -70,7 +72,6 @@ export const metadata: Metadata = {
+ };
+ 
+ const NAV_LINKS = [
+-  { href: "/", label: "Home" },
+   { href: "/history", label: "History" },
+   { href: "/h2h", label: "H2H" },
+   { href: "/managers", label: "Managers" },
+@@ -89,25 +90,74 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
+       className={`${geistMono.variable} ${cinzelDecorative.variable} ${playfairDisplay.variable} ${lora.variable} ${greatVibes.variable} h-full antialiased`}
+     >
+       <body className="min-h-full flex flex-col bg-charcoal-800 text-ivory">
+-        <header className="border-b-2 border-gold-500 bg-burgundy-800">
+-          <nav className="mx-auto flex max-w-5xl items-center gap-6 px-6 py-4">
+-            <span className="font-heading tracking-wide text-gold-300">
+-              The League of Crying Gentlemen
+-            </span>
+-            <div className="flex gap-4 text-sm text-ivory/80">
+-              {NAV_LINKS.map((link) => (
+-                <NavLink key={link.href} href={link.href}>
+-                  {link.label}
+-                </NavLink>
+-              ))}
+-            </div>
+-          </nav>
++        <a
++          href="#main"
++          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-gold-500 focus:px-3 focus:py-2 focus:text-charcoal-900"
++        >
++          Skip to content
++        </a>
++        <header className="site-header sticky top-0 z-40 border-b border-gold-500/40 bg-burgundy-900/95 shadow-lg shadow-black/30 backdrop-blur">
++          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-6">
++            <Link href="/" className="site-brand flex min-w-0 shrink-0 items-center gap-3" aria-label="The League of Crying Gentlemen, home">
++              <Image
++                src="/brand/logo-mark.png"
++                alt=""
++                width={40}
++                height={40}
++                className="h-10 w-10"
++                priority
++              />
++              <span className="hidden font-heading text-lg leading-none tracking-wide text-gold-300 md:inline">
++                The League of Crying Gentlemen
++              </span>
++            </Link>
++            <nav aria-label="Main" className="site-nav flex h-full min-w-0 flex-1 justify-end overflow-x-auto">
++              <ul className="flex h-full items-stretch gap-1">
++                {NAV_LINKS.map((link) => (
++                  <li key={link.href} className="flex">
++                    <NavLink href={link.href}>{link.label}</NavLink>
++                  </li>
++                ))}
++              </ul>
++            </nav>
++          </div>
+         </header>
+-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-6 py-10">
++        <main id="main" className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 py-12">
+           {children}
+         </main>
+-        <footer className="border-t border-gold-700 bg-bronze py-6 text-center text-xs text-gold-100">
+-          League records compiled from ESPN Fantasy Football. Last updated {lastUpdated}.
++        <footer className="site-footer border-t border-gold-500/40 bg-burgundy-950 text-sm text-ivory/70">
++          <div className="mx-auto grid max-w-6xl gap-8 px-6 py-10 sm:grid-cols-3">
++            <div className="flex items-start gap-3">
++              <Image src="/brand/logo-mark.png" alt="" width={48} height={48} className="h-12 w-12" />
++              <div>
++                <p className="font-heading text-gold-300">The League of Crying Gentlemen</p>
++                <p className="mt-1 text-xs text-ivory/60">Fantasy football record book, est. 2023.</p>
++              </div>
++            </div>
++            <nav aria-label="Footer">
++              <p className="font-subheading text-xs uppercase tracking-widest text-gold-400">Explore</p>
++              <ul className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2">
++                {NAV_LINKS.map((link) => (
++                  <li key={link.href}>
++                    <Link href={link.href} className="hover:text-amber">
++                      {link.label}
++                    </Link>
++                  </li>
++                ))}
++              </ul>
++            </nav>
++            <div>
++              <p className="font-subheading text-xs uppercase tracking-widest text-gold-400">The fine print</p>
++              <p className="mt-3 text-xs leading-relaxed">
++                League records compiled from ESPN Fantasy Football.
++                <br />
++                Last updated {lastUpdated}.
++              </p>
++            </div>
++          </div>
++          <div className="border-t border-gold-500/15 py-4 text-center text-xs text-ivory/40">
++            © 2023–{lastUpdated.slice(0, 4)} The League of Crying Gentlemen
++          </div>
+         </footer>
+       </body>
+     </html>
+diff --git a/src/app/managers/[franchiseId]/page.tsx b/src/app/managers/[franchiseId]/page.tsx
+index 87bb427..ad56f13 100644
+--- a/src/app/managers/[franchiseId]/page.tsx
++++ b/src/app/managers/[franchiseId]/page.tsx
+@@ -10,6 +10,7 @@ import {
+   getLeagueAveragePointsForBySeason,
+   type ManagerDraftPick,
+ } from "@/lib/data/league";
++import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+ 
+ export async function generateStaticParams() {
+   const managers = await getManagers();
+@@ -89,15 +90,6 @@ export default async function ManagerDetailPage({
+       ? [...leagueAverages.values()].reduce((a, b) => a + b, 0) / leagueAverages.size
+       : null;
+ 
+-  const photoSlug = manager.name.split(" ")[0].toLowerCase();
+-  const photoInitials = manager.name
+-    .split(" ")
+-    .map((n) => n[0])
+-    .filter(Boolean)
+-    .slice(0, 2)
+-    .join("")
+-    .toUpperCase();
+-
+   return (
+     <div className="flex flex-col gap-8">
+       <div className="flex items-center justify-between">
+@@ -110,11 +102,11 @@ export default async function ManagerDetailPage({
+       <div className="flex flex-col gap-2 rounded-lg border-2 border-gold-500 bg-charcoal-700 p-6">
+         <div className="flex items-center gap-3">
+           <ManagerPhoto
+-            src={`/manager-photos/${photoSlug}.jpg`}
++            src={managerPhotoSrc(manager.name)}
+             alt={manager.name}
+-            initials={photoInitials}
++            initials={managerInitials(manager.name)}
+           />
+-          <h1 className="font-heading text-2xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
++          <h1 className="font-heading text-3xl tracking-wide capitalize text-gold-300">{manager.name}</h1>
+           {manager.status === "active" ? (
+             <span className="rounded-full bg-gold-100 px-2.5 py-0.5 text-xs font-medium text-gold-800">
+               Active
+diff --git a/src/app/managers/page.tsx b/src/app/managers/page.tsx
+index 5a856c5..ab9388d 100644
+--- a/src/app/managers/page.tsx
++++ b/src/app/managers/page.tsx
+@@ -3,6 +3,7 @@ import type { Metadata } from "next";
+ import { ManagerPhoto } from "@/components/ManagerPhoto";
+ import { TrophyBadge } from "@/components/TrophyBadge";
+ import { getManagers, getChampions } from "@/lib/data/league";
++import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+ 
+ export const metadata: Metadata = {
+   title: "Managers",
+@@ -16,21 +17,13 @@ function ManagerBanner({
+   manager: Awaited<ReturnType<typeof getManagers>>[number];
+   championshipCount: number;
+ }) {
+-  const photoSlug = manager.name.split(" ")[0].toLowerCase();
+-  const initials = manager.name
+-    .split(" ")
+-    .map((n) => n[0])
+-    .filter(Boolean)
+-    .slice(0, 2)
+-    .join("")
+-    .toUpperCase();
+ 
+   return (
+     <Link
+       href={`/managers/${manager.franchiseId}`}
+       className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 text-center transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
+     >
+-      <ManagerPhoto src={`/manager-photos/${photoSlug}.jpg`} alt={manager.name} initials={initials} />
++      <ManagerPhoto src={managerPhotoSrc(manager.name)} alt={manager.name} initials={managerInitials(manager.name)} />
+       <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
+         {manager.name}
+         <TrophyBadge count={championshipCount} />
+@@ -79,7 +72,7 @@ export default async function ManagersPage() {
+ 
+   return (
+     <div className="flex flex-col gap-6">
+-      <h1 className="font-heading text-2xl tracking-wide text-gold-400">Managers</h1>
++      <h1 className="font-heading text-3xl tracking-wide text-gold-300">Managers</h1>
+       <p className="max-w-2xl text-sm text-ivory">
+         Timeline inferred from ESPN membership per season. A manager who inherits another owner&apos;s
+         ESPN team slot is tracked as a separate franchise, not a continuation.
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index 5cf749b..47dd13d 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -9,18 +9,7 @@ import {
+ import { ManagerPhoto } from "@/components/ManagerPhoto";
+ import { ChampionshipBanners } from "@/components/ChampionshipBanners";
+ import { TrophyBadge } from "@/components/TrophyBadge";
+-
+-function photoSlug(name: string): string {
+-  return name.trim().split(/\s+/)[0].toLowerCase();
+-}
+-
+-function initials(name: string): string {
+-  const parts = name.trim().split(/\s+/);
+-  return parts
+-    .slice(0, 2)
+-    .map((p) => p[0]?.toUpperCase() ?? "")
+-    .join("");
+-}
++import { managerInitials, managerPhotoSrc } from "@/lib/manager-photo";
+ 
+ export default async function Home() {
+   // "Top finishers" is final-standings framing (#1/#2/#3), which is
+@@ -75,9 +64,9 @@ export default async function Home() {
+             className="group flex flex-col items-center gap-4"
+           >
+             <ManagerPhoto
+-              src={`/manager-photos/${photoSlug(reigningChampionManager.name)}.jpg`}
++              src={managerPhotoSrc(reigningChampionManager.name)}
+               alt={reigningChampionManager.name}
+-              initials={initials(reigningChampionManager.name)}
++              initials={managerInitials(reigningChampionManager.name)}
+             />
+             <div className="flex flex-col items-center gap-1">
+               <span className="font-heading text-2xl tracking-wide capitalize text-gold-200">
+@@ -118,9 +107,9 @@ export default async function Home() {
+               className="group flex w-full flex-col items-center gap-3 rounded-lg border-2 border-gold-500 bg-burgundy-800 p-5 transition hover:border-gold-300 sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
+             >
+               <ManagerPhoto
+-                src={`/manager-photos/${photoSlug(manager.name)}.jpg`}
++                src={managerPhotoSrc(manager.name)}
+                 alt={manager.name}
+-                initials={initials(manager.name)}
++                initials={managerInitials(manager.name)}
+               />
+               <span className="flex items-center gap-2 rounded bg-gradient-to-r from-gold-700 via-gold-500 to-gold-700 px-3 py-1 text-center text-sm font-semibold capitalize text-charcoal-900 shadow group-hover:from-gold-600 group-hover:via-gold-400 group-hover:to-gold-600">
+                 {manager.name}
+diff --git a/src/app/recap/[year]/[week]/page.tsx b/src/app/recap/[year]/[week]/page.tsx
+index 5500afe..49b0b1e 100644
+--- a/src/app/recap/[year]/[week]/page.tsx
++++ b/src/app/recap/[year]/[week]/page.tsx
+@@ -69,7 +69,7 @@ export default async function WeekRecapPage({
+ 
+   return (
+     <div className="flex flex-col gap-8">
+-      <h1 className="font-heading text-2xl tracking-wide text-gold-400">
++      <h1 className="font-heading text-3xl tracking-wide text-gold-300">
+         Week {week}, {year} Recap
+       </h1>
+ 
+diff --git a/src/app/records/[year]/page.tsx b/src/app/records/[year]/page.tsx
+index 430c102..f7a6c3a 100644
+--- a/src/app/records/[year]/page.tsx
++++ b/src/app/records/[year]/page.tsx
+@@ -88,7 +88,7 @@ export default async function SeasonRecordsPage({
+   return (
+     <div className="flex flex-col gap-8">
+       <div className="flex items-center justify-between">
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">{year} Records</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">{year} Records</h1>
+         <Link href="/records" className="text-sm text-gold-400 underline underline-offset-2 hover:text-amber">
+           All-time records
+         </Link>
+diff --git a/src/app/records/page.tsx b/src/app/records/page.tsx
+index 3b1cc5f..e537b6f 100644
+--- a/src/app/records/page.tsx
++++ b/src/app/records/page.tsx
+@@ -61,7 +61,7 @@ export default async function RecordsPage() {
+   return (
+     <div className="flex flex-col gap-10">
+       <div>
+-        <h1 className="font-heading text-2xl tracking-wide text-gold-400">League Records</h1>
++        <h1 className="font-heading text-3xl tracking-wide text-gold-300">League Records</h1>
+         <p className="mt-2 max-w-2xl text-sm text-ivory">
+           Season-total, streak, and luck records cover the completed {years.slice().reverse().join(" and ")}{" "}
+           seasons only — a season in progress doesn&apos;t get a &quot;season total&quot; yet. The
+diff --git a/src/components/ManagerPhoto.tsx b/src/components/ManagerPhoto.tsx
+index e2f2cb5..85edde8 100644
+--- a/src/components/ManagerPhoto.tsx
++++ b/src/components/ManagerPhoto.tsx
+@@ -12,19 +12,24 @@ export function ManagerPhoto({
+   src,
+   alt,
+   initials,
++  size = "md",
+ }: {
+   src: string;
+   alt: string;
+   initials: string;
++  /** md = 112px (default), sm = 64px. */
++  size?: "sm" | "md";
+ }) {
+   const [errored, setErrored] = useState(false);
++  const box = size === "sm" ? "h-16 w-16 text-base" : "h-28 w-28 text-xl";
++  const px = size === "sm" ? 64 : 112;
+ 
+   if (errored) {
+     return (
+       <div
+         role="img"
+         aria-label={alt}
+-        className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-gold-500 bg-burgundy-800 text-xl font-semibold text-gold-300"
++        className={`flex ${box} shrink-0 items-center justify-center rounded-full border-2 border-gold-500 bg-burgundy-800 font-semibold text-gold-300`}
+       >
+         {initials}
+       </div>
+@@ -35,9 +40,9 @@ export function ManagerPhoto({
+     <Image
+       src={src}
+       alt={alt}
+-      width={112}
+-      height={112}
+-      className="h-28 w-28 rounded-full border-2 border-gold-500 object-cover"
++      width={px}
++      height={px}
++      className={`${box} shrink-0 rounded-full border-2 border-gold-500 object-cover`}
+       onError={() => setErrored(true)}
+     />
+   );
+diff --git a/src/components/NavLink.tsx b/src/components/NavLink.tsx
+index 2f6f628..b87c46a 100644
+--- a/src/components/NavLink.tsx
++++ b/src/components/NavLink.tsx
+@@ -10,7 +10,11 @@ export function NavLink({ href, children }: { href: string; children: React.Reac
+     <Link
+       href={href}
+       aria-current={isActive ? "page" : undefined}
+-      className="rounded-sm px-1 py-0.5 transition-colors hover:text-amber focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
++      className={`relative flex items-center px-3 font-subheading text-sm tracking-wide transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber ${
++        isActive
++          ? "text-gold-300 after:bg-gold-400"
++          : "text-ivory/75 after:bg-transparent hover:text-ivory hover:after:bg-gold-500/40"
++      }`}
+     >
+       {children}
+     </Link>
+diff --git a/src/components/SeasonHeader.tsx b/src/components/SeasonHeader.tsx
+new file mode 100644
+index 0000000..7d396fe
+--- /dev/null
++++ b/src/components/SeasonHeader.tsx
+@@ -0,0 +1,125 @@
++import Link from "next/link";
++import type { SeasonFormat } from "@/lib/data/league";
++
++/** The 2023 season ran under different rules and is kept apart from
++ * all-time records; the History pages badge it as the founding season. */
++export const FOUNDING_SEASON = 2023;
++
++export type SeasonStatus = "final" | "in-progress" | "founding";
++
++const STATUS_STYLE: Record<SeasonStatus, { label: string; className: string }> = {
++  final: { label: "Final", className: "border-gold-500/60 bg-gold-500/15 text-gold-300" },
++  "in-progress": {
++    label: "In progress",
++    className: "border-emerald-400/50 bg-emerald-400/10 text-emerald-300",
++  },
++  founding: { label: "Founding season", className: "border-amber/60 bg-amber/10 text-amber" },
++};
++
++export function SeasonStatusPill({ status }: { status: SeasonStatus }) {
++  const { label, className } = STATUS_STYLE[status];
++  return (
++    <span
++      className={`season-status inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium tracking-wide ${className}`}
++    >
++      {status === "in-progress" && (
++        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" aria-hidden="true" />
++      )}
++      {label}
++    </span>
++  );
++}
++
++/** Short facts about a season's format, shown as chips. */
++export function formatChips(format: SeasonFormat | null): string[] {
++  if (!format) return [];
++  const chips = [
++    `${format.teamCount} teams`,
++    `${format.matchupPeriodCount} regular-season weeks`,
++    `${format.playoffTeamCount} playoff spots`,
++  ];
++  if (format.divisions.length > 1) {
++    chips.push(`Divisions: ${format.divisions.map((d) => d.name).join(" / ")}`);
++  }
++  if (format.draftType) chips.push(`${format.draftType.toLowerCase()} draft`);
++  chips.push(`${format.keeperCount ?? 0} keepers`);
++  return chips;
++}
++
++export function FormatChips({ chips }: { chips: string[] }) {
++  if (chips.length === 0) return null;
++  return (
++    <ul className="format-chips flex flex-wrap gap-2" aria-label="Season format">
++      {chips.map((chip) => (
++        <li
++          key={chip}
++          className="rounded-full border border-gold-500/25 bg-charcoal-700 px-3 py-1 text-xs text-ivory/80 first-letter:uppercase"
++        >
++          {chip}
++        </li>
++      ))}
++    </ul>
++  );
++}
++
++/**
++ * Top of a season page: breadcrumb, title, status, previous/next season
++ * links and the format chips. `seasons` is every season year, any order.
++ */
++export function SeasonHeader({
++  year,
++  seasons,
++  status,
++  chips,
++}: {
++  year: number;
++  seasons: number[];
++  status: SeasonStatus;
++  chips: string[];
++}) {
++  const sorted = [...seasons].sort((a, b) => a - b);
++  const i = sorted.indexOf(year);
++  const prev = i > 0 ? sorted[i - 1] : null;
++  const next = i >= 0 && i < sorted.length - 1 ? sorted[i + 1] : null;
++
++  return (
++    <header className="season-header flex flex-col gap-4 border-b border-gold-500/20 pb-6">
++      <nav aria-label="Breadcrumb" className="text-xs text-ivory/60">
++        <Link href="/history" className="hover:text-amber">
++          History
++        </Link>
++        <span aria-hidden="true" className="mx-2">
++          /
++        </span>
++        <span aria-current="page" className="text-ivory/80">
++          {year}
++        </span>
++      </nav>
++      <div className="flex flex-wrap items-center justify-between gap-4">
++        <div className="flex flex-wrap items-center gap-4">
++          <h1 className="font-heading text-4xl tracking-wide text-gold-300">{year} Season</h1>
++          <SeasonStatusPill status={status} />
++        </div>
++        <nav aria-label="Other seasons" className="season-pager flex items-center gap-2 text-sm">
++          {prev !== null ? (
++            <Link
++              href={`/history/${prev}`}
++              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300"
++            >
++              ← {prev}
++            </Link>
++          ) : null}
++          {next !== null ? (
++            <Link
++              href={`/history/${next}`}
++              className="rounded-md border border-gold-500/30 px-3 py-1.5 text-ivory/80 transition hover:border-gold-400 hover:text-gold-300"
++            >
++              {next} →
++            </Link>
++          ) : null}
++        </nav>
++      </div>
++      <FormatChips chips={chips} />
++    </header>
++  );
++}
+diff --git a/src/components/SortableStandings.tsx b/src/components/SortableStandings.tsx
+index ecc7d29..7f442b0 100644
+--- a/src/components/SortableStandings.tsx
++++ b/src/components/SortableStandings.tsx
+@@ -8,17 +8,42 @@ type SortKey = "finalRank" | "name" | "managerName" | "record" | "pointsFor" | "
+ 
+ interface Props {
+   standings: TeamSeasonRecord[];
++  /** Season is finished: show medals for the top three final ranks. */
++  isFinal?: boolean;
++  /** Teams that played in the winners bracket; their seed gets a gold pill
++   * (none do when this is missing or empty).
++   * Taken from the bracket itself, not the seed number, because ESPN seeds
++   * don't always match who actually made the bracket. */
++  playoffTeamIds?: string[];
+ }
+ 
++const MEDAL: Record<number, { icon: string; label: string; row: string }> = {
++  1: { icon: "🏆", label: "Champion", row: "bg-gold-500/12 shadow-[inset_3px_0_0_var(--color-gold-400)]" },
++  2: { icon: "🥈", label: "Runner-up", row: "shadow-[inset_3px_0_0_var(--color-silver)]" },
++  3: { icon: "🥉", label: "Third place", row: "shadow-[inset_3px_0_0_var(--color-bronze)]" },
++};
++
+ function winPct(w: number, l: number, t: number): number {
+   const total = w + l + t;
+   if (total === 0) return 0;
+   return (w + t * 0.5) / total;
+ }
+ 
+-export function SortableStandings({ standings }: Props) {
++export function SortableStandings({ standings, isFinal = false, playoffTeamIds }: Props) {
+   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "finalRank", asc: true });
+ 
++  // Until a season is final ESPN has no final rank, so rank teams by
++  // record, then points for, the same order the league table uses.
++  const liveRank = useMemo(() => {
++    const order = [...standings].sort(
++      (a, b) =>
++        winPct(b.wins, b.losses, b.ties) - winPct(a.wins, a.losses, a.ties) ||
++        b.pointsFor - a.pointsFor,
++    );
++    return new Map(order.map((t, i) => [t.teamId, i + 1]));
++  }, [standings]);
++  const rankOf = (t: TeamSeasonRecord): number | null => t.finalRank ?? liveRank.get(t.teamId) ?? null;
++
+   const sorted = useMemo(() => {
+     const { key, asc } = sort;
+     const next = [...standings];
+@@ -26,7 +51,9 @@ export function SortableStandings({ standings }: Props) {
+       let cmp = 0;
+       switch (key) {
+         case "finalRank":
+-          cmp = (a.finalRank ?? Infinity) - (b.finalRank ?? Infinity);
++          cmp =
++            (a.finalRank ?? liveRank.get(a.teamId) ?? Infinity) -
++            (b.finalRank ?? liveRank.get(b.teamId) ?? Infinity);
+           break;
+         case "name":
+           cmp = a.name.localeCompare(b.name);
+@@ -51,15 +78,21 @@ export function SortableStandings({ standings }: Props) {
+       return asc ? cmp : -cmp;
+     });
+     return next;
+-  }, [standings, sort]);
++  }, [standings, sort, liveRank]);
++
++  const maxPointsFor = Math.max(...standings.map((t) => t.pointsFor));
+ 
+-  function header(key: SortKey, label: string) {
++  function header(key: SortKey, label: string, numeric = false) {
+     const active = sort.key === key;
+     return (
+-      <th scope="col" className="px-4 py-3">
++      <th
++        scope="col"
++        className="px-4 py-3"
++        aria-sort={active ? (sort.asc ? "ascending" : "descending") : undefined}
++      >
+         <button
+           onClick={() => setSort({ key, asc: active ? !sort.asc : true })}
+-          className={`flex items-center gap-1 font-medium ${active ? "text-gold-300" : "text-ivory/75"} hover:text-amber`}
++          className={`flex w-full items-center gap-1 text-xs font-medium uppercase tracking-wider ${numeric ? "justify-end" : ""} ${active ? "text-gold-300" : "text-ivory/60"} hover:text-amber`}
+           aria-pressed={active}
+         >
+           {label}
+@@ -78,40 +111,67 @@ export function SortableStandings({ standings }: Props) {
+           {header("finalRank", "Rank")}
+           {header("name", "Team")}
+           {header("managerName", "Manager")}
+-          {header("record", "Record")}
+-          {header("pointsFor", "Points For")}
+-          {header("pointsAgainst", "Points Against")}
+-          {header("playoffSeed", "Playoff Seed")}
++          {header("record", "Record", true)}
++          {header("pointsFor", "Points For", true)}
++          {header("pointsAgainst", "Points Against", true)}
++          {header("playoffSeed", "Playoff Seed", true)}
+         </tr>
+       </thead>
+       <tbody>
+-        {sorted.map((team) => (
+-          <tr key={team.teamId} className="border-b border-charcoal-600 last:border-0">
+-            <th scope="row" className="px-4 py-3 text-left font-medium">
+-              {team.finalRank === 1 ? (
+-                <span className="text-gold-400">{team.finalRank}</span>
+-              ) : (
+-                team.finalRank
+-              )}
+-            </th>
+-            <td className="px-4 py-3">{team.name.trim()}</td>
+-            <td className="px-4 py-3">
+-              <Link
+-                href={`/managers/${team.franchiseId}`}
+-                className="text-ivory/75 underline underline-offset-2 hover:text-amber"
++        {sorted.map((team) => {
++          const medal = isFinal && team.finalRank != null ? MEDAL[team.finalRank] : undefined;
++          return (
++            <tr
++              key={team.teamId}
++              className={`border-b border-charcoal-600 transition-colors last:border-0 hover:bg-charcoal-600/50 ${medal?.row ?? ""}`}
++            >
++              <th scope="row" className="px-4 py-3 text-left font-medium tabular-nums">
++                <span className="inline-flex items-center gap-2">
++                  <span className={team.finalRank === 1 && isFinal ? "text-gold-300" : ""}>
++                    {rankOf(team) ?? "—"}
++                  </span>
++                  {medal && (
++                    <span role="img" aria-label={medal.label} title={medal.label}>
++                      {medal.icon}
++                    </span>
++                  )}
++                </span>
++              </th>
++              <td className={`px-4 py-3 ${medal ? "font-semibold text-ivory" : ""}`}>{team.name.trim()}</td>
++              <td className="px-4 py-3">
++                <Link
++                  href={`/managers/${team.franchiseId}`}
++                  className="text-ivory/75 underline decoration-gold-500/30 underline-offset-2 hover:text-amber hover:decoration-amber"
++                >
++                  {team.managerName}
++                </Link>
++              </td>
++              <td className="px-4 py-3 text-right tabular-nums">
++                {team.wins}-{team.losses}
++                {team.ties ? `-${team.ties}` : ""}
++              </td>
++              <td
++                className={`px-4 py-3 text-right tabular-nums ${team.pointsFor === maxPointsFor ? "font-semibold text-gold-300" : ""}`}
++                title={team.pointsFor === maxPointsFor ? "Most points this season" : undefined}
+               >
+-                {team.managerName}
+-              </Link>
+-            </td>
+-            <td className="px-4 py-3">
+-              {team.wins}-{team.losses}
+-              {team.ties ? `-${team.ties}` : ""}
+-            </td>
+-            <td className="px-4 py-3">{team.pointsFor.toFixed(1)}</td>
+-            <td className="px-4 py-3">{team.pointsAgainst.toFixed(1)}</td>
+-            <td className="px-4 py-3">{team.playoffSeed}</td>
+-          </tr>
+-        ))}
++                {team.pointsFor.toFixed(1)}
++              </td>
++              <td className="px-4 py-3 text-right tabular-nums">{team.pointsAgainst.toFixed(1)}</td>
++              <td className="px-4 py-3 text-right">
++                {team.playoffSeed != null &&
++                playoffTeamIds?.includes(team.teamId) ? (
++                  <span className="inline-block min-w-8 rounded-full border border-gold-500/30 px-2 py-0.5 text-center text-xs tabular-nums text-gold-300">
++                    #{team.playoffSeed}
++                  </span>
++                ) : (
++                  <span className="text-xs tabular-nums text-ivory/40">
++                    {team.playoffSeed != null ? `#${team.playoffSeed}` : "—"}
++                  </span>
++                )}
++              </td>
++            </tr>
++          );
++        })}
+       </tbody>
+     </table>
+     </div>
+diff --git a/src/lib/manager-photo.test.ts b/src/lib/manager-photo.test.ts
+new file mode 100644
+index 0000000..aca7c22
+--- /dev/null
++++ b/src/lib/manager-photo.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { managerInitials, managerPhotoSrc } from "./manager-photo";
++
++describe("managerPhotoSrc", () => {
++  it("uses the lower-cased first name", () => {
++    expect(managerPhotoSrc("Trevon Benjamin")).toBe("/manager-photos/trevon.jpg");
++  });
++  it("ignores surrounding and repeated whitespace", () => {
++    expect(managerPhotoSrc("  Bradly   Major ")).toBe("/manager-photos/bradly.jpg");
++  });
++});
++
++describe("managerInitials", () => {
++  it("takes the first letter of the first two names", () => {
++    expect(managerInitials("marcus faison")).toBe("MF");
++  });
++  it("ignores a double space between names (real data: \"jacob  grant\")", () => {
++    expect(managerInitials("jacob  grant")).toBe("JG");
++    expect(managerPhotoSrc("jacob  grant")).toBe("/manager-photos/jacob.jpg");
++  });
++  it("handles a single name", () => {
++    expect(managerInitials("Zack")).toBe("Z");
++  });
++  it("stops after two names", () => {
++    expect(managerInitials("Mary Ann Smith")).toBe("MA");
++  });
++});
+diff --git a/src/lib/manager-photo.ts b/src/lib/manager-photo.ts
+new file mode 100644
+index 0000000..4f694c5
+--- /dev/null
++++ b/src/lib/manager-photo.ts
+@@ -0,0 +1,15 @@
++/** Path of a manager's photo under /public/manager-photos, keyed by the
++ * lower-cased first name ("Trevon Benjamin" -> /manager-photos/trevon.jpg). */
++export function managerPhotoSrc(name: string): string {
++  return `/manager-photos/${name.trim().split(/\s+/)[0].toLowerCase()}.jpg`;
++}
++
++/** Up to two initials, used when a manager has no photo yet. */
++export function managerInitials(name: string): string {
++  return name
++    .trim()
++    .split(/\s+/)
++    .slice(0, 2)
++    .map((p) => p[0]?.toUpperCase() ?? "")
++    .join("");
++}

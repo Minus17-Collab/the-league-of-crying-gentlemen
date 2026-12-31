@@ -1,0 +1,1073 @@
+diff --git a/src/app/records/page.tsx b/src/app/records/page.tsx
+index e537b6f..8c92f2d 100644
+--- a/src/app/records/page.tsx
++++ b/src/app/records/page.tsx
+@@ -1,10 +1,12 @@
+ import Link from "next/link";
+ import type { Metadata } from "next";
+ import {
++  getAllTimeLeaderboards,
+   getAllTimeRecords,
+   getFranchiseRecords,
+   getIncludedSeasonYears,
+   type AllTimeRecordEntry,
++  type LeaderboardRowDisplay,
+ } from "@/lib/data/records";
+ import { formatCount, formatRecordValue } from "@/lib/records/format";
+ import { RecordCard as RecordCardBase } from "@/components/RecordCard";
+@@ -15,14 +17,74 @@ export const metadata: Metadata = {
+   description: "All-time single-week, season, streak, and luck records.",
+ };
+ 
+-function RecordCard({ entry }: { entry: AllTimeRecordEntry }) {
++/** Records nobody wants to hold: shown with a crying face, not a trophy. */
++const SHAME_KEYS = new Set([
++  "alltime_lowest_scoring_season",
++  "alltime_lowest_single_week_regular",
++  "alltime_lowest_single_week_playoff",
++  "alltime_worst_avg_margin_of_defeat",
++  "alltime_longest_losing_streak",
++  "alltime_unluckiest_season",
++  "alltime_most_regular_season_losses",
++]);
++
++/** Shorter descriptions where the stored one is long or shows internal
++ * wording ("labeled crossSeason in context"). */
++const SHORT_DESCRIPTIONS: Record<string, string> = {
++  alltime_highest_single_week_regular: "Most points in one regular-season week. Includes this season's finished weeks.",
++  alltime_lowest_single_week_regular: "Fewest points in one regular-season week. Includes this season's finished weeks.",
++  alltime_highest_single_week_playoff: "Most points in one winners-bracket playoff week.",
++  alltime_lowest_single_week_playoff: "Fewest points in one winners-bracket playoff week.",
++  alltime_longest_win_streak:
++    "Longest regular-season win streak. Can carry over from one season into the next. The top 5 shows each manager's best streak.",
++  alltime_longest_losing_streak:
++    "Longest regular-season losing streak. Can carry over from one season into the next. The top 5 shows each manager's worst streak.",
++};
++
++function SectionHeading({ id, title, blurb }: { id: string; title: string; blurb?: string }) {
++  return (
++    <div id={id} className="flex flex-col gap-1">
++      <h2 className="font-subheading text-2xl text-gold-400">{title}</h2>
++      {blurb && <p className="max-w-2xl text-sm text-ivory/60">{blurb}</p>}
++    </div>
++  );
++}
++
++function Grid({
++  entries,
++  boards,
++}: {
++  entries: AllTimeRecordEntry[];
++  boards: Map<string, LeaderboardRowDisplay[]>;
++}) {
++  return (
++    <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
++      {entries.map((e) => (
++        <RecordCard key={e.definition.key} entry={e} leaderboard={boards.get(e.definition.key)} />
++      ))}
++    </div>
++  );
++}
++
++function RecordCard({
++  entry,
++  leaderboard,
++}: {
++  entry: AllTimeRecordEntry;
++  leaderboard?: LeaderboardRowDisplay[];
++}) {
+   return (
+     <RecordCardBase
+       title={entry.definition.title}
+       scope={entry.isPlayoff ? "Playoffs" : undefined}
+-      value={formatRecordValue(entry.definition.key, entry.value)}
+-      description={entry.definition.description}
++      // The stored value is rounded to two decimals; when a top 5 exists,
++      // show its full-precision #1 so the headline and the list agree.
++      value={formatRecordValue(entry.definition.key, leaderboard?.[0]?.value ?? entry.value)}
++      description={SHORT_DESCRIPTIONS[entry.definition.key] ?? entry.definition.description}
+       holders={entry.holders}
++      recordKey={entry.definition.key}
++      leaderboard={leaderboard}
++      shame={SHAME_KEYS.has(entry.definition.key)}
+     />
+   );
+ }
+@@ -33,6 +95,7 @@ export default async function RecordsPage() {
+     getFranchiseRecords(),
+     getIncludedSeasonYears(),
+   ]);
++  const boards = await getAllTimeLeaderboards(allTime);
+ 
+   const regularSeasonScoring = allTime.filter((e) =>
+     ["alltime_highest_scoring_season", "alltime_lowest_scoring_season"].includes(e.definition.key),
+@@ -58,79 +121,80 @@ export default async function RecordsPage() {
+   );
+   const otherPlayoff = allTime.filter((e) => e.definition.key === "alltime_highest_scoring_playoff_run");
+ 
++  const jump = [
++    { href: "#scoring", label: "Scoring" },
++    { href: "#margins", label: "Margins" },
++    { href: "#streaks", label: "Streaks" },
++    { href: "#luck", label: "Luck" },
++    { href: "#schedule", label: "Schedule" },
++    { href: "#career", label: "Career" },
++    { href: "#playoffs", label: "Playoffs" },
++    { href: "#franchise", label: "Franchise" },
++  ];
++
+   return (
+-    <div className="flex flex-col gap-10">
+-      <div>
+-        <h1 className="font-heading text-3xl tracking-wide text-gold-300">League Records</h1>
+-        <p className="mt-2 max-w-2xl text-sm text-ivory">
+-          Season-total, streak, and luck records cover the completed {years.slice().reverse().join(" and ")}{" "}
+-          seasons only — a season in progress doesn&apos;t get a &quot;season total&quot; yet. The
+-          single-week high/low score records below are the exception: they update live, including
+-          already-played weeks from a season still underway, since one week is either final or it
+-          isn&apos;t. The league&apos;s inaugural 2023 season used different scoring rules before the
+-          league moved to standard PPR and is excluded from every comparison below, including
+-          single-week. Playoff records count only winners-bracket games; placement/consolation games
+-          are excluded entirely. Ties are never broken: every co-record-holder is listed.
++    <div className="flex flex-col gap-12">
++      <header className="flex flex-col gap-4 border-b border-gold-500/20 pb-6">
++        <h1 className="font-heading text-4xl tracking-wide text-gold-300">League Records</h1>
++        <p className="max-w-2xl text-sm text-ivory/75">
++          The best, the worst and the most painful moments in league history. Click any record to
++          see its top 5. 🏆 marks the glory, 😢 marks the shame.
+         </p>
+-        <div className="mt-3 flex gap-3 text-sm">
++        <Disclosure summary="What counts">
++          <p>
++            Season, streak and luck records cover the completed {years.slice().reverse().join(" and ")}{" "}
++            seasons. Single-week high and low scores also count finished weeks of the season in
++            progress. The 2023 founding season used different scoring rules, so it is left out of
++            every record. Playoff records count winners-bracket games only. Ties are never broken:
++            every co-holder is listed.
++          </p>
++        </Disclosure>
++        <div className="flex flex-wrap items-center gap-2">
++          <nav aria-label="Record categories" className="flex flex-wrap gap-2">
++            {jump.map((j) => (
++              <a
++                key={j.href}
++                href={j.href}
++                className="rounded-full border border-gold-500/30 px-4 py-1.5 text-sm text-ivory/80 transition hover:border-gold-400 hover:bg-gold-500/10 hover:text-gold-300"
++              >
++                {j.label}
++              </a>
++            ))}
++          </nav>
++          <span className="mx-2 hidden h-5 w-px bg-gold-500/20 sm:block" aria-hidden="true" />
+           {years.map((year) => (
+-            <Link key={year} href={`/records/${year}`} className="text-gold-400 underline underline-offset-2 hover:text-amber">
+-              {year} season records →
++            <Link
++              key={year}
++              href={`/records/${year}`}
++              className="rounded-full border border-gold-500/50 bg-burgundy-800/60 px-4 py-1.5 text-sm text-gold-300 transition hover:border-gold-300 hover:bg-burgundy-700"
++            >
++              {year} records →
+             </Link>
+           ))}
+         </div>
+-      </div>
+-
+-      <section className="flex flex-col gap-4">
+-        <h2 className="font-subheading text-lg tracking-wide text-gold-400">Regular Season Records</h2>
+-
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {regularSeasonScoring.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
+-      </section>
++      </header>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Single Week Scoring</h3>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {singleWeekRegular.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="scoring" title="Scoring" blurb="Season totals and single weeks, regular season." />
++        <Grid entries={[...regularSeasonScoring, ...singleWeekRegular]} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Margins</h3>
+-        <p className="max-w-2xl text-xs text-ivory/60">
+-          Margin of victory is averaged over wins only, margin of defeat over losses only.
+-        </p>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {margins.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="margins" title="Margins" blurb="Margin of victory is averaged over wins only, margin of defeat over losses only." />
++        <Grid entries={margins} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Streaks</h3>
+-        <p className="max-w-2xl text-xs text-ivory/60">
+-          A streak may cross the season boundary for a manager who played both included seasons —
+-          labeled &quot;cross-season&quot; when it does.
+-        </p>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {streaks.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="streaks" title="Streaks" />
++        <Grid entries={streaks} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Luck</h3>
+-        <p className="max-w-2xl text-sm text-ivory">
+-          Compares each manager&apos;s weekly score against the entire league to find how many
+-          wins their scoring actually earned.
+-        </p>
++      <section className="flex flex-col gap-5">
++        <SectionHeading
++          id="luck"
++          title="Luck"
++          blurb="Compares each manager's weekly score against the whole league to see how many wins their scoring actually earned."
++        />
+         <Disclosure summary="How this is calculated">
+           <p>
+             Every week, we check how a manager&apos;s score would have done against the{" "}
+@@ -147,52 +211,26 @@ export default async function RecordsPage() {
+             <span className="font-medium text-gold-400">unluckiest</span>. Regular season only.
+           </p>
+         </Disclosure>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {luck.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++        <Grid entries={luck} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Schedule</h3>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {otherRegular.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="schedule" title="Schedule" blurb="Sum of every opponent's season-total points. Bigger means a tougher road." />
++        <Grid entries={otherRegular} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Career Record</h3>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {careerRecords.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="career" title="Career" blurb="Regular season, every included season combined." />
++        <Grid entries={careerRecords} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h2 className="font-subheading text-lg tracking-wide text-gold-400">Playoff Records</h2>
+-
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {otherPlayoff.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
+-      </section>
+-
+-      <section className="flex flex-col gap-4">
+-        <h3 className="font-subheading text-base tracking-wide text-gold-300">Single Week Scoring</h3>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          {singleWeekPlayoff.map((e) => (
+-            <RecordCard key={e.definition.key} entry={e} />
+-          ))}
+-        </div>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="playoffs" title="Playoffs" blurb="Winners-bracket games only." />
++        <Grid entries={[...otherPlayoff, ...singleWeekPlayoff]} boards={boards} />
+       </section>
+ 
+-      <section className="flex flex-col gap-4">
+-        <h2 className="font-subheading text-lg tracking-wide text-gold-400">Franchise Records</h2>
++      <section className="flex flex-col gap-5">
++        <SectionHeading id="franchise" title="Franchise" />
+         <div className="flex flex-col gap-4">
+           {franchiseRecords.map((section) => (
+             <div key={section.definition.key} className="rounded-lg border border-gold-500/30 bg-charcoal-700 p-5">
+diff --git a/src/components/RecordCard.tsx b/src/components/RecordCard.tsx
+index 73ba165..6601b66 100644
+--- a/src/components/RecordCard.tsx
++++ b/src/components/RecordCard.tsx
+@@ -1,6 +1,9 @@
++"use client";
++
++import { useState } from "react";
+ import Link from "next/link";
+-import type { RecordHolderDisplay } from "@/lib/data/records";
+-import { formatContextNumber } from "@/lib/records/format";
++import type { LeaderboardRowDisplay, RecordHolderDisplay } from "@/lib/data/records";
++import { formatContextNumber, formatRecordValue } from "@/lib/records/format";
+ 
+ /**
+  * One record's presentation, shared by /records and /records/[year].
+@@ -41,7 +44,14 @@ function contextLabel(context: Record<string, unknown>): string {
+   return parts.join(" \u00b7 ");
+ }
+ 
+-export function HoldersList({ holders }: { holders: RecordHolderDisplay[] }) {
++export function HoldersList({
++  holders,
++  shame = false,
++}: {
++  holders: RecordHolderDisplay[];
++  /** A record nobody wants: crying face and burgundy instead of gold. */
++  shame?: boolean;
++}) {
+   if (holders.length === 0) {
+     return <p className="text-sm text-ivory/60">Not yet computed.</p>;
+   }
+@@ -53,11 +63,17 @@ export function HoldersList({ holders }: { holders: RecordHolderDisplay[] }) {
+           <Link
+             key={`${holder.franchiseId}-${i}`}
+             href={`/managers/${holder.franchiseId}`}
+-            className="flex items-center justify-between gap-3 rounded-md border border-gold-500/40 bg-gold-500/10 px-3 py-2 transition-colors hover:border-amber hover:bg-gold-500/20"
++            className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 transition-colors ${
++              shame
++                ? "border-burgundy-400/40 bg-burgundy-600/20 hover:border-burgundy-300 hover:bg-burgundy-600/35"
++                : "border-gold-500/40 bg-gold-500/10 hover:border-amber hover:bg-gold-500/20"
++            }`}
+           >
+             <span className="flex items-center gap-2">
+-              <span aria-hidden="true">🏆</span>
+-              <span className="text-base font-semibold text-amber">{holder.managerName}</span>
++              <span aria-hidden="true">{shame ? "😢" : "🏆"}</span>
++              <span className={`text-base font-semibold ${shame ? "text-burgundy-100" : "text-amber"}`}>
++                {holder.managerName}
++              </span>
+             </span>
+             {context && <span className="text-right text-xs text-ivory/70">{context}</span>}
+           </Link>
+@@ -67,12 +83,57 @@ export function HoldersList({ holders }: { holders: RecordHolderDisplay[] }) {
+   );
+ }
+ 
++function Leaderboard({
++  recordKey,
++  rows,
++  shame,
++}: {
++  recordKey: string;
++  rows: LeaderboardRowDisplay[];
++  shame: boolean;
++}) {
++  return (
++    <ol className="record-top5 flex flex-col divide-y divide-gold-500/10 overflow-hidden rounded-md border border-gold-500/20 bg-charcoal-800/60">
++      {rows.map((row, i) => {
++        const context = contextLabel(row.context);
++        const first = row.rank === 1;
++        return (
++          <li
++            key={`${row.franchiseId}-${i}`}
++            className={`flex items-center gap-3 px-3 py-2 text-sm ${first ? (shame ? "bg-burgundy-600/15" : "bg-gold-500/10") : ""}`}
++          >
++            <span
++              className={`w-6 shrink-0 text-center text-xs font-semibold tabular-nums ${
++                first ? (shame ? "text-burgundy-200" : "text-gold-300") : "text-ivory/40"
++              }`}
++            >
++              {row.rank}
++            </span>
++            <span className="min-w-0 flex-1">
++              <Link href={`/managers/${row.franchiseId}`} className="font-medium text-ivory hover:text-amber hover:underline">
++                {row.managerName}
++              </Link>
++              {context && <span className="block truncate text-xs text-ivory/50">{context}</span>}
++            </span>
++            <span className={`shrink-0 tabular-nums ${first ? "font-semibold text-gold-200" : "text-ivory/80"}`}>
++              {formatRecordValue(recordKey, row.value)}
++            </span>
++          </li>
++        );
++      })}
++    </ol>
++  );
++}
++
+ export function RecordCard({
+   title,
+   scope,
+   value,
+   description,
+   holders,
++  recordKey,
++  leaderboard,
++  shame = false,
+ }: {
+   title: string;
+   /** Eyebrow, e.g. "Regular season" / "Playoffs" -- rendered above the
+@@ -82,9 +143,27 @@ export function RecordCard({
+   value: string;
+   description?: string | null;
+   holders: RecordHolderDisplay[];
++  /** Record key, used to format leaderboard values. */
++  recordKey?: string;
++  /** Top-5 list revealed when the card is clicked. */
++  leaderboard?: LeaderboardRowDisplay[];
++  shame?: boolean;
+ }) {
++  const [open, setOpen] = useState(false);
++  const hasBoard = !!recordKey && !!leaderboard && leaderboard.length > 1;
++  const panelId = recordKey ? `top5-${recordKey}` : undefined;
++
+   return (
+-    <div className="flex flex-col gap-3 rounded-lg border border-gold-500/30 bg-charcoal-700 p-5">
++    <div
++      className={`record-card flex min-w-0 flex-col gap-3 rounded-xl border bg-charcoal-700 p-5 shadow-lg shadow-black/20 transition ${
++        shame ? "border-burgundy-400/30" : "border-gold-500/30"
++      } ${hasBoard ? "cursor-pointer hover:-translate-y-0.5 hover:border-gold-400 hover:shadow-xl hover:shadow-black/30" : ""}`}
++      onClick={(e) => {
++        if (!hasBoard) return;
++        if ((e.target as HTMLElement).closest("a, button")) return;
++        setOpen((o) => !o);
++      }}
++    >
+       <div className="flex flex-col gap-1">
+         {scope && (
+           <span className="text-[0.65rem] font-semibold uppercase tracking-widest text-ivory/50">
+@@ -92,12 +171,35 @@ export function RecordCard({
+           </span>
+         )}
+         <div className="flex items-baseline justify-between gap-3">
+-          <h3 className="font-subheading text-base text-gold-400">{title}</h3>
+-          <span className="text-xl font-semibold tabular-nums text-gold-300">{value}</span>
++          <h3 className={`font-subheading text-lg ${shame ? "text-burgundy-200" : "text-gold-400"}`}>{title}</h3>
++          <span className={`text-2xl font-semibold tabular-nums ${shame ? "text-burgundy-100" : "text-gold-300"}`}>
++            {value}
++          </span>
+         </div>
+       </div>
+       {description && <p className="text-xs text-ivory/60">{description}</p>}
+-      <HoldersList holders={holders} />
++      <HoldersList holders={holders} shame={shame} />
++      {hasBoard && (
++        <>
++          <button
++            type="button"
++            aria-expanded={open}
++            aria-controls={panelId}
++            onClick={() => setOpen((o) => !o)}
++            className="mt-auto flex items-center justify-between rounded-md px-1 pt-1 text-xs font-medium uppercase tracking-widest text-ivory/50 transition hover:text-gold-300"
++          >
++            <span>{open ? "Hide top 5" : "See top 5"}</span>
++            <span aria-hidden="true" className={`transition-transform ${open ? "rotate-180" : ""}`}>
++              ▾
++            </span>
++          </button>
++          {open && (
++            <div id={panelId}>
++              <Leaderboard recordKey={recordKey} rows={leaderboard} shame={shame} />
++            </div>
++          )}
++        </>
++      )}
+     </div>
+   );
+ }
+diff --git a/src/lib/data/records.ts b/src/lib/data/records.ts
+index 710ec92..02fcfb9 100644
+--- a/src/lib/data/records.ts
++++ b/src/lib/data/records.ts
+@@ -2,15 +2,22 @@
+  * Server-only data access for the League Records feature (see
+  * ROADMAP.md 3.2 / 3.5.1, schema.sql's `record_results` comment).
+  *
+- * Every value here was already computed and stored by
+- * scripts/compute-records.mjs (mirroring src/lib/records/engine.ts) --
+- * this module only reads `record_definitions` + `record_results` and
+- * resolves franchise display names, never recomputes anything (see
+- * AGENTS.md "Scoring is data, never code" and ROADMAP.md 3.5.1
+- * "computed by a scheduled job... never in a page request").
++ * The records themselves were computed and stored by
++ * scripts/compute-records.mjs (mirroring src/lib/records/engine.ts);
++ * this module reads `record_definitions` + `record_results` and
++ * resolves franchise display names. The one exception is
++ * getAllTimeLeaderboards, which ranks the top 5 behind each record at
++ * BUILD time (static export, never in a page request or the browser)
++ * by running engine.ts over `matchups`. Its loadTeamWeekResults copies
++ * the script's game filter, a duplicate plan P5 removes when the script
++ * imports this code. Scoring itself is never recomputed: it reads the
++ * stored game scores.
+  */
+ 
+ import { createClient } from "@/lib/supabase/public";
++import { fetchAllRows } from "./fetchAllRows";
++import { agreesWithRecord, allTimeLeaderboards, type LeaderboardEntry } from "@/lib/records/leaderboards";
++import type { TeamWeekResult } from "@/lib/records/types";
+ 
+ export interface RecordHolderDisplay {
+   franchiseId: string;
+@@ -332,3 +339,92 @@ export async function getFranchiseRecords(): Promise<FranchiseRecordSection[]> {
+     };
+   }).filter((section): section is FranchiseRecordSection => section !== null);
+ }
++
++export interface LeaderboardRowDisplay extends LeaderboardEntry {
++  managerName: string;
++}
++
++/**
++ * Builds TeamWeekResult[] for the given seasons, the same way
++ * scripts/compute-records.mjs's loadTeamWeekResults does: winners-bracket
++ * playoff games only (consolation games dropped) and final games only
++ * (ESPN shows an unplayed week as 0-0). Read-only; plan P5 will make the
++ * script share this.
++ */
++async function loadTeamWeekResults(seasons: { id: string; year: number }[]): Promise<TeamWeekResult[]> {
++  if (seasons.length === 0) return [];
++  const supabase = createClient();
++  const seasonIds = seasons.map((s) => s.id);
++  const yearBySeasonId = new Map(seasons.map((s) => [s.id, s.year]));
++
++  const [{ data: teams, error: teamsErr }, matchups] = await Promise.all([
++    supabase.from("teams").select("id, season_id, franchise_id").in("season_id", seasonIds),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("matchups")
++        .select("season_id, week, home_team_id, away_team_id, home_score, away_score, is_playoff, playoff_bracket, is_final")
++        .in("season_id", seasonIds)
++        .order("id")
++        .range(from, to),
++    ),
++  ]);
++  if (teamsErr) throw teamsErr;
++  const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
++
++  const out: TeamWeekResult[] = [];
++  for (const m of matchups) {
++    if (m.is_playoff && m.playoff_bracket !== "winners") continue;
++    if (!m.is_final || m.home_score == null || m.away_score == null) continue;
++    const home = franchiseByTeamId.get(m.home_team_id);
++    const away = m.away_team_id ? franchiseByTeamId.get(m.away_team_id) : undefined;
++    const seasonYear = yearBySeasonId.get(m.season_id);
++    if (!home || !away || seasonYear == null) continue;
++    out.push({ franchiseId: home, seasonYear, week: m.week, points: m.home_score, opponentFranchiseId: away, opponentPoints: m.away_score, isPlayoff: m.is_playoff });
++    out.push({ franchiseId: away, seasonYear, week: m.week, points: m.away_score, opponentFranchiseId: home, opponentPoints: m.home_score, isPlayoff: m.is_playoff });
++  }
++  return out;
++}
++
++/**
++ * Top-5 leaderboard for each all-time record, keyed by record key. A
++ * leaderboard is left out when its #1 doesn't match the stored record
++ * (same value and holders), so the page never shows a top 5 that
++ * contradicts the record above it; that would mean the stored records
++ * are stale or the two loaders disagree, and the build logs a warning.
++ */
++export async function getAllTimeLeaderboards(
++  records: AllTimeRecordEntry[],
++): Promise<Map<string, LeaderboardRowDisplay[]>> {
++  const supabase = createClient();
++  const [{ data: seasons, error }, franchiseNames] = await Promise.all([
++    supabase.from("seasons").select("id, year, is_locked"),
++    getFranchiseNames(),
++  ]);
++  if (error) throw error;
++  const weeklyEligible = (seasons ?? []).filter((s) => !PERMANENTLY_EXCLUDED_SEASON_YEARS.includes(s.year));
++  const completed = weeklyEligible.filter((s) => s.is_locked);
++
++  const completedGames = await loadTeamWeekResults(completed);
++  const weeklyGames =
++    completed.length === weeklyEligible.length ? completedGames : await loadTeamWeekResults(weeklyEligible);
++  const boards = allTimeLeaderboards(completedGames, weeklyGames);
++
++  const out = new Map<string, LeaderboardRowDisplay[]>();
++  for (const record of records) {
++    const board = boards.get(record.definition.key);
++    if (!board) continue;
++    if (!agreesWithRecord(board, record.value, record.holders.map((h) => h.franchiseId))) {
++      console.warn(`[records] top-5 for ${record.definition.key} disagrees with the stored record; hiding it`);
++      continue;
++    }
++    out.set(
++      record.definition.key,
++      board.map((e) => ({
++        ...e,
++        managerName: franchiseNames.get(e.franchiseId) ?? "Unknown",
++        context: enrichContext(e.context, franchiseNames),
++      })),
++    );
++  }
++  return out;
++}
+diff --git a/src/lib/records/engine.ts b/src/lib/records/engine.ts
+index 4ca5140..63d4d7a 100644
+--- a/src/lib/records/engine.ts
++++ b/src/lib/records/engine.ts
+@@ -172,7 +172,9 @@ export function worstAvgMarginOfDefeat(margins: SeasonMargin[]): TiedRecord {
+ // win streak and a losing streak (it's neither).
+ // ---------------------------------------------------------------
+ 
+-function longestStreaksPerFranchise(
++/** Each franchise's single longest streak of the given type. Exported
++ * so the records page can rank the top streaks, not just the record. */
++export function longestStreaksPerFranchise(
+   games: TeamWeekResult[],
+   type: "win" | "loss",
+ ): StreakResult[] {
+@@ -371,3 +373,38 @@ export function toughestScheduleAllTime(list: ToughestSchedule[]): TiedRecord {
+     context: { seasonYear: t.seasonYear },
+   }));
+ }
++
++// ---------------------------------------------------------------
++// Career regular-season record per franchise across every game passed
++// in. Playoff games are ignored. A tie counts half a win in winPct.
++// Same rules as careerRecords() in scripts/compute-records.mjs, which
++// stores the all-time wins/losses/win% records (to be folded into this
++// file by plan P5).
++// ---------------------------------------------------------------
++
++export interface CareerRecord {
++  franchiseId: string;
++  wins: number;
++  losses: number;
++  ties: number;
++  games: number;
++  winPct: number;
++}
++
++export function careerRecords(games: TeamWeekResult[]): CareerRecord[] {
++  const byFranchise = new Map<string, Omit<CareerRecord, "franchiseId" | "winPct">>();
++  for (const g of games) {
++    if (g.isPlayoff) continue;
++    const acc = byFranchise.get(g.franchiseId) ?? { wins: 0, losses: 0, ties: 0, games: 0 };
++    if (g.points > g.opponentPoints) acc.wins += 1;
++    else if (g.points < g.opponentPoints) acc.losses += 1;
++    else acc.ties += 1;
++    acc.games += 1;
++    byFranchise.set(g.franchiseId, acc);
++  }
++  return [...byFranchise.entries()].map(([franchiseId, acc]) => ({
++    franchiseId,
++    ...acc,
++    winPct: acc.games > 0 ? (acc.wins + acc.ties * 0.5) / acc.games : 0,
++  }));
++}
+diff --git a/src/lib/records/leaderboards.test.ts b/src/lib/records/leaderboards.test.ts
+new file mode 100644
+index 0000000..ca1717f
+--- /dev/null
++++ b/src/lib/records/leaderboards.test.ts
+@@ -0,0 +1,199 @@
++import { describe, expect, it } from "vitest";
++import { careerRecords, highestSingleWeek, longestLosingStreak, seasonTotals, highestScoringSeason } from "./engine";
++import { agreesWithRecord, allTimeLeaderboards, rankTop } from "./leaderboards";
++import type { TeamWeekResult } from "./types";
++
++function game(franchiseId: string, seasonYear: number, week: number, points: number, opponentFranchiseId: string, opponentPoints: number, isPlayoff = false): TeamWeekResult {
++  return { franchiseId, seasonYear, week, points, opponentFranchiseId, opponentPoints, isPlayoff };
++}
++
++/** Both sides of one matchup, as the loader builds them. */
++function matchup(seasonYear: number, week: number, a: string, ap: number, b: string, bp: number, isPlayoff = false): TeamWeekResult[] {
++  return [game(a, seasonYear, week, ap, b, bp, isPlayoff), game(b, seasonYear, week, bp, a, ap, isPlayoff)];
++}
++
++describe("rankTop", () => {
++  const c = (id: string, value: number) => ({ franchiseId: id, value, context: {} });
++
++  it("ranks best first in either direction", () => {
++    expect(rankTop([c("a", 1), c("b", 3), c("c", 2)], "desc").map((e) => e.franchiseId)).toEqual(["b", "c", "a"]);
++    expect(rankTop([c("a", 1), c("b", 3), c("c", 2)], "asc").map((e) => e.franchiseId)).toEqual(["a", "c", "b"]);
++  });
++
++  it("uses competition ranking for ties and keeps a tie at the cutoff", () => {
++    const out = rankTop([c("a", 9), c("b", 8), c("c", 8), c("d", 7), c("e", 7), c("f", 6)], "desc", 4);
++    expect(out.map((e) => [e.franchiseId, e.rank])).toEqual([
++      ["a", 1],
++      ["b", 2],
++      ["c", 2],
++      ["d", 4],
++      ["e", 4],
++    ]);
++  });
++
++  it("stops after n ranks", () => {
++    expect(rankTop([1, 2, 3, 4, 5, 6, 7].map((v) => c(`f${v}`, v)), "desc")).toHaveLength(5);
++  });
++});
++
++describe("careerRecords", () => {
++  it("counts regular-season wins, losses and ties and ignores playoffs", () => {
++    const games = [
++      ...matchup(2024, 1, "a", 100, "b", 90),
++      ...matchup(2024, 2, "a", 80, "b", 80),
++      ...matchup(2024, 15, "a", 70, "b", 120, true),
++    ];
++    const byId = new Map(careerRecords(games).map((r) => [r.franchiseId, r]));
++    expect(byId.get("a")).toMatchObject({ wins: 1, losses: 0, ties: 1, games: 2, winPct: 0.75 });
++    expect(byId.get("b")).toMatchObject({ wins: 0, losses: 1, ties: 1, games: 2, winPct: 0.25 });
++  });
++});
++
++describe("allTimeLeaderboards", () => {
++  const completed = [
++    ...matchup(2024, 1, "a", 150, "b", 90),
++    ...matchup(2024, 2, "a", 140, "c", 60),
++    ...matchup(2024, 3, "b", 110, "c", 100),
++    ...matchup(2024, 15, "a", 170, "b", 95, true),
++  ];
++  // An in-progress season's final week counts for single-week boards only.
++  const weekly = [...completed, ...matchup(2025, 1, "c", 200, "b", 40)];
++  const boards = allTimeLeaderboards(completed, weekly);
++
++  it("agrees with the engine's own record for the #1 spot", () => {
++    const regular = completed.filter((g) => !g.isPlayoff);
++    const record = highestScoringSeason(seasonTotals(regular));
++    const board = boards.get("alltime_highest_scoring_season") ?? [];
++    expect(board[0]).toMatchObject({ rank: 1, franchiseId: "a", value: record.value });
++  });
++
++  it("uses weekly games for single-week boards and completed games for season boards", () => {
++    expect(boards.get("alltime_highest_single_week_regular")?.[0]).toMatchObject({ franchiseId: "c", value: 200 });
++    expect(boards.get("alltime_lowest_single_week_regular")?.[0]).toMatchObject({ franchiseId: "b", value: 40 });
++    expect(highestSingleWeek(weekly.filter((g) => !g.isPlayoff)).value).toBe(200);
++    // 2025 is not in completed, so c's season total is only 2024's.
++    const lowest = boards.get("alltime_lowest_scoring_season") ?? [];
++    expect(lowest[0]).toMatchObject({ franchiseId: "c", value: 160 });
++  });
++
++  it("keeps playoff games out of regular-season boards and in playoff ones", () => {
++    expect(boards.get("alltime_highest_single_week_playoff")?.[0]).toMatchObject({ franchiseId: "a", value: 170 });
++    expect(boards.get("alltime_highest_scoring_season")?.[0].value).toBe(290);
++  });
++
++  it("matches the engine on streaks", () => {
++    const regular = completed.filter((g) => !g.isPlayoff);
++    const record = longestLosingStreak(regular);
++    const board = boards.get("alltime_longest_losing_streak") ?? [];
++    expect(board.filter((e) => e.rank === 1).map((e) => e.franchiseId).sort()).toEqual(
++      record.holders.map((h) => h.franchiseId).sort(),
++    );
++  });
++
++  it("requires 14 games for win percentage", () => {
++    expect(boards.get("alltime_best_win_percentage")).toEqual([]);
++  });
++});
++
++describe("agreesWithRecord", () => {
++  const board = [
++    { rank: 1, franchiseId: "a", value: 10, context: {} },
++    { rank: 1, franchiseId: "b", value: 10, context: {} },
++    { rank: 3, franchiseId: "c", value: 9, context: {} },
++  ];
++  it("passes when value and holders match", () => {
++    expect(agreesWithRecord(board, 10.004, ["b", "a"])).toBe(true);
++  });
++  it("fails on a different value, a missing co-holder or an empty board", () => {
++    expect(agreesWithRecord(board, 10.5, ["a", "b"])).toBe(false);
++    expect(agreesWithRecord(board, 10, ["a"])).toBe(false);
++    expect(agreesWithRecord([], 10, ["a"])).toBe(false);
++  });
++});
++
++describe("allTimeLeaderboards direction and input per record", () => {
++  // Four managers over a full 14-week season, two games a week, with a
++  // fixed pseudo-random wobble so luck and schedules aren't all equal.
++  // Strength order a > b > c > d, so a should top the good boards and d
++  // the bad ones.
++  const base: Record<string, number> = { a: 150, b: 120, c: 100, d: 70 };
++  let seed = 7;
++  const wobble = () => {
++    seed = (seed * 1103515245 + 12345) % 2147483648;
++    return (seed % 4000) / 100 - 20; // -20..+20
++  };
++  const pairs = [
++    [["a", "b"], ["c", "d"]],
++    [["a", "c"], ["b", "d"]],
++    [["a", "d"], ["b", "c"]],
++  ];
++  const completed: TeamWeekResult[] = [];
++  for (let week = 1; week <= 14; week++) {
++    for (const [x, y] of pairs[(week - 1) % 3]) {
++      completed.push(...matchup(2024, week, x, base[x] + wobble(), y, base[y] + wobble()));
++    }
++  }
++  completed.push(...matchup(2024, 15, "a", 140, "b", 80, true), ...matchup(2024, 15, "c", 90, "d", 55, true));
++  // A later, still-running season: only for single-week boards. d wins.
++  const weekly = [...completed, ...matchup(2025, 1, "d", 31, "a", 30)];
++  const boards = allTimeLeaderboards(completed, weekly);
++  const first = (key: string) => boards.get(key)?.[0];
++  const last = (key: string) => {
++    const b = boards.get(key) ?? [];
++    return b[b.length - 1];
++  };
++
++  it("puts the strongest manager first on the good boards and the weakest on the bad ones", () => {
++    expect(first("alltime_highest_scoring_season")?.franchiseId).toBe("a");
++    expect(first("alltime_lowest_scoring_season")?.franchiseId).toBe("d");
++    expect(first("alltime_highest_scoring_playoff_run")?.franchiseId).toBe("a");
++    expect(first("alltime_highest_single_week_playoff")).toMatchObject({ franchiseId: "a", value: 140 });
++    expect(first("alltime_lowest_single_week_playoff")).toMatchObject({ franchiseId: "d", value: 55 });
++    expect(first("alltime_most_regular_season_wins")?.franchiseId).toBe("a");
++    expect(first("alltime_most_regular_season_losses")?.franchiseId).toBe("d");
++    expect(first("alltime_best_win_percentage")?.franchiseId).toBe("a");
++    expect(first("alltime_longest_win_streak")?.franchiseId).toBe("a");
++    expect(first("alltime_longest_losing_streak")?.franchiseId).toBe("d");
++  });
++
++  it("ranks every two-sided board the right way round", () => {
++    const desc = [
++      "alltime_highest_scoring_season",
++      "alltime_highest_single_week_regular",
++      "alltime_best_avg_margin_of_victory",
++      "alltime_worst_avg_margin_of_defeat",
++      "alltime_luckiest_season",
++      "alltime_toughest_schedule",
++      "alltime_most_regular_season_wins",
++      "alltime_most_regular_season_losses",
++    ];
++    const asc = [
++      "alltime_lowest_scoring_season",
++      "alltime_lowest_single_week_regular",
++      "alltime_unluckiest_season",
++      "alltime_easiest_schedule",
++    ];
++    for (const key of desc) expect(first(key)?.value ?? NaN, key).toBeGreaterThan(last(key)?.value ?? NaN);
++    for (const key of asc) expect(first(key)?.value ?? NaN, key).toBeLessThan(last(key)?.value ?? NaN);
++  });
++
++  it("feeds career boards completed seasons only, single-week boards the running season too", () => {
++    const losses = boards.get("alltime_most_regular_season_losses") ?? [];
++    const aLosses = completed.filter((g) => g.franchiseId === "a" && !g.isPlayoff && g.points < g.opponentPoints).length;
++    expect(losses.find((e) => e.franchiseId === "a")?.value ?? 0).toBe(aLosses);
++    expect(first("alltime_lowest_single_week_regular")).toMatchObject({ franchiseId: "a", value: 30 });
++  });
++
++  it("includes every manager with 14+ games in win percentage", () => {
++    const pct = boards.get("alltime_best_win_percentage") ?? [];
++    expect(pct.map((e) => e.franchiseId).sort()).toEqual(["a", "b", "c", "d"]);
++  });
++});
++
++describe("agreesWithRecord at stored precision", () => {
++  it("matches a two-decimal stored value against the full-precision #1", () => {
++    const board = [{ rank: 1, franchiseId: "a", value: 22 / 28, context: {} }];
++    expect(agreesWithRecord(board, 0.79, ["a"])).toBe(true);
++    expect(agreesWithRecord(board, 0.78, ["a"])).toBe(false);
++  });
++});
+diff --git a/src/lib/records/leaderboards.ts b/src/lib/records/leaderboards.ts
+new file mode 100644
+index 0000000..18c1091
+--- /dev/null
++++ b/src/lib/records/leaderboards.ts
+@@ -0,0 +1,194 @@
++/**
++ * Top-N leaderboards behind each all-time record on /records. Every
++ * number comes from the record engine (engine.ts) -- this file only
++ * ranks what the engine returns, so a leaderboard's #1 is computed the
++ * same way as the stored record it sits under.
++ *
++ * Inputs follow the same split as scripts/compute-records.mjs:
++ * `completedGames` are locked seasons only (season totals, margins,
++ * streaks, luck, schedule, career), `weeklyGames` add the already-final
++ * weeks of a season in progress (single-week high/low only).
++ */
++import {
++  careerRecords,
++  longestStreaksPerFranchise,
++  seasonAllPlayLuck,
++  seasonMargins,
++  seasonTotals,
++  toughestSchedule,
++} from "./engine";
++import type { TeamWeekResult } from "./types";
++
++export interface LeaderboardEntry {
++  /** Competition rank: ties share a rank and the next rank skips
++   * (1, 2, 2, 4). */
++  rank: number;
++  franchiseId: string;
++  value: number;
++  context: Record<string, unknown>;
++}
++
++interface Candidate {
++  franchiseId: string;
++  value: number;
++  context: Record<string, unknown>;
++}
++
++/**
++ * Sorts best-first and keeps every entry ranked `n` or better. Ties are
++ * never broken, so a tie at the cutoff can return more than `n` rows.
++ * Order within a tie is by season, then week, then franchise id, purely
++ * so the output is stable.
++ */
++export function rankTop(items: Candidate[], direction: "asc" | "desc", n = 5): LeaderboardEntry[] {
++  const sorted = [...items].sort((a, b) => {
++    const byValue = direction === "asc" ? a.value - b.value : b.value - a.value;
++    if (byValue !== 0) return byValue;
++    const sa = Number(a.context.seasonYear ?? 0);
++    const sb = Number(b.context.seasonYear ?? 0);
++    if (sa !== sb) return sa - sb;
++    const wa = Number(a.context.week ?? 0);
++    const wb = Number(b.context.week ?? 0);
++    if (wa !== wb) return wa - wb;
++    return a.franchiseId.localeCompare(b.franchiseId);
++  });
++  const out: LeaderboardEntry[] = [];
++  sorted.forEach((item, i) => {
++    const prev = out[out.length - 1];
++    const rank = prev && prev.value === item.value ? prev.rank : i + 1;
++    if (rank <= n) out.push({ rank, ...item });
++  });
++  return out;
++}
++
++const MIN_GAMES_FOR_WIN_PCT = 14;
++
++/** Top-N leaderboard for every all-time record key the engine can rank. */
++export function allTimeLeaderboards(
++  completedGames: TeamWeekResult[],
++  weeklyGames: TeamWeekResult[],
++  n = 5,
++): Map<string, LeaderboardEntry[]> {
++  const regular = completedGames.filter((g) => !g.isPlayoff);
++  const playoff = completedGames.filter((g) => g.isPlayoff);
++  const weeklyRegular = weeklyGames.filter((g) => !g.isPlayoff);
++  const weeklyPlayoff = weeklyGames.filter((g) => g.isPlayoff);
++
++  const regularTotals = seasonTotals(regular);
++  const playoffTotals = seasonTotals(playoff);
++  const margins = seasonMargins(regular);
++  const luck = seasonAllPlayLuck(regular);
++  const schedules = toughestSchedule(regular, regularTotals);
++  const careers = careerRecords(completedGames);
++
++  const week = (g: TeamWeekResult): Candidate => ({
++    franchiseId: g.franchiseId,
++    value: g.points,
++    context: { seasonYear: g.seasonYear, week: g.week, opponentFranchiseId: g.opponentFranchiseId },
++  });
++  const seasonTotal = (t: (typeof regularTotals)[number]): Candidate => ({
++    franchiseId: t.franchiseId,
++    value: t.totalPoints,
++    context: { seasonYear: t.seasonYear },
++  });
++  const streak = (s: ReturnType<typeof longestStreaksPerFranchise>[number]): Candidate => ({
++    franchiseId: s.franchiseId,
++    value: s.length,
++    context: {
++      startSeasonYear: s.startSeasonYear,
++      startWeek: s.startWeek,
++      endSeasonYear: s.endSeasonYear,
++      endWeek: s.endWeek,
++      crossSeason: s.crossSeason,
++    },
++  });
++  const luckRow = (l: (typeof luck)[number]): Candidate => ({
++    franchiseId: l.franchiseId,
++    value: l.luckGap,
++    context: { seasonYear: l.seasonYear, actualWins: l.actualWins, wouldBeWins: l.wouldBeWins },
++  });
++  const schedule = (s: (typeof schedules)[number]): Candidate => ({
++    franchiseId: s.franchiseId,
++    value: s.opponentPointsSum,
++    context: { seasonYear: s.seasonYear },
++  });
++
++  const boards = new Map<string, LeaderboardEntry[]>();
++  boards.set("alltime_highest_scoring_season", rankTop(regularTotals.map(seasonTotal), "desc", n));
++  boards.set("alltime_lowest_scoring_season", rankTop(regularTotals.map(seasonTotal), "asc", n));
++  boards.set("alltime_highest_scoring_playoff_run", rankTop(playoffTotals.map(seasonTotal), "desc", n));
++  boards.set("alltime_highest_single_week_regular", rankTop(weeklyRegular.map(week), "desc", n));
++  boards.set("alltime_lowest_single_week_regular", rankTop(weeklyRegular.map(week), "asc", n));
++  boards.set("alltime_highest_single_week_playoff", rankTop(weeklyPlayoff.map(week), "desc", n));
++  boards.set("alltime_lowest_single_week_playoff", rankTop(weeklyPlayoff.map(week), "asc", n));
++  boards.set(
++    "alltime_best_avg_margin_of_victory",
++    rankTop(
++      margins
++        .filter((m) => m.avgMarginOfVictory != null)
++        .map((m) => ({ franchiseId: m.franchiseId, value: m.avgMarginOfVictory ?? 0, context: { seasonYear: m.seasonYear } })),
++      "desc",
++      n,
++    ),
++  );
++  boards.set(
++    "alltime_worst_avg_margin_of_defeat",
++    rankTop(
++      margins
++        .filter((m) => m.avgMarginOfDefeat != null)
++        .map((m) => ({ franchiseId: m.franchiseId, value: m.avgMarginOfDefeat ?? 0, context: { seasonYear: m.seasonYear } })),
++      "desc",
++      n,
++    ),
++  );
++  boards.set("alltime_longest_win_streak", rankTop(longestStreaksPerFranchise(regular, "win").map(streak), "desc", n));
++  boards.set("alltime_longest_losing_streak", rankTop(longestStreaksPerFranchise(regular, "loss").map(streak), "desc", n));
++  boards.set("alltime_luckiest_season", rankTop(luck.map(luckRow), "desc", n));
++  boards.set("alltime_unluckiest_season", rankTop(luck.map(luckRow), "asc", n));
++  boards.set("alltime_toughest_schedule", rankTop(schedules.map(schedule), "desc", n));
++  boards.set("alltime_easiest_schedule", rankTop(schedules.map(schedule), "asc", n));
++  boards.set(
++    "alltime_most_regular_season_wins",
++    rankTop(careers.map((c) => ({ franchiseId: c.franchiseId, value: c.wins, context: { games: c.games } })), "desc", n),
++  );
++  boards.set(
++    "alltime_most_regular_season_losses",
++    rankTop(careers.map((c) => ({ franchiseId: c.franchiseId, value: c.losses, context: { games: c.games } })), "desc", n),
++  );
++  boards.set(
++    "alltime_best_win_percentage",
++    rankTop(
++      careers
++        .filter((c) => c.games >= MIN_GAMES_FOR_WIN_PCT)
++        .map((c) => ({
++          franchiseId: c.franchiseId,
++          value: c.winPct,
++          context: { wins: c.wins, losses: c.losses, ties: c.ties, games: c.games },
++        })),
++      "desc",
++      n,
++    ),
++  );
++  return boards;
++}
++
++/**
++ * True when a leaderboard's rank-1 rows agree with the stored record:
++ * same value at the stored precision (record_results keeps two
++ * decimals, so a 0.786 win percentage is stored as 0.79) and the same
++ * set of holders. The page only shows a leaderboard that passes, so the
++ * top 5 can never contradict the record printed above it.
++ */
++export function agreesWithRecord(
++  board: LeaderboardEntry[],
++  recordValue: number,
++  holderIds: string[],
++): boolean {
++  const top = board.filter((e) => e.rank === 1);
++  if (top.length === 0 || holderIds.length === 0) return false;
++  const cents = (v: number) => Math.round(v * 100);
++  if (cents(top[0].value) !== cents(recordValue)) return false;
++  const a = [...new Set(top.map((e) => e.franchiseId))].sort();
++  const b = [...new Set(holderIds)].sort();
++  return a.length === b.length && a.every((id, i) => id === b[i]);
++}

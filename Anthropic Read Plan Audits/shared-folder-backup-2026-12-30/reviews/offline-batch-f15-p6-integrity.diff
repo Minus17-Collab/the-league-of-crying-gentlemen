@@ -1,0 +1,565 @@
+diff --git a/eslint.config.mjs b/eslint.config.mjs
+index 05e726d..84c49df 100644
+--- a/eslint.config.mjs
++++ b/eslint.config.mjs
+@@ -5,6 +5,14 @@ import nextTs from "eslint-config-next/typescript";
+ const eslintConfig = defineConfig([
+   ...nextVitals,
+   ...nextTs,
++  // AGENTS.md "Never do this": no `any`, no non-null assertions. Enforced
++  // here so lint fails instead of relying on review (audit F-19).
++  {
++    rules: {
++      "@typescript-eslint/no-explicit-any": "error",
++      "@typescript-eslint/no-non-null-assertion": "error",
++    },
++  },
+   // Override default ignores of eslint-config-next.
+   globalIgnores([
+     // Default ignores of eslint-config-next:
+diff --git a/scripts/check-integrity.ts b/scripts/check-integrity.ts
+index b5e93b7..13a043f 100644
+--- a/scripts/check-integrity.ts
++++ b/scripts/check-integrity.ts
+@@ -54,7 +54,7 @@ async function main(): Promise<number> {
+       supabase.from("seasons").select("id, year, is_locked, regular_weeks").order("id").range(from, to),
+     ),
+     fetchAllRows((from, to) =>
+-      supabase.from("teams").select("id, season_id, franchise_id").order("id").range(from, to),
++      supabase.from("teams").select("id, season_id, franchise_id, name").order("id").range(from, to),
+     ),
+     fetchAllRows((from, to) =>
+       supabase.from("franchises").select("id, display_name, espn_owner_ids").order("id").range(from, to),
+@@ -128,7 +128,8 @@ async function main(): Promise<number> {
+ main().then(
+   (code) => process.exit(code),
+   (err: unknown) => {
+-    console.error(err);
++    // A config or network problem: print the message, not a stack trace.
++    console.error(`check-integrity failed: ${err instanceof Error ? err.message : String(err)}`);
+     process.exit(1);
+   },
+ );
+diff --git a/src/app/recap/[year]/[week]/page.tsx b/src/app/recap/[year]/[week]/page.tsx
+index ada8b7c..5500afe 100644
+--- a/src/app/recap/[year]/[week]/page.tsx
++++ b/src/app/recap/[year]/[week]/page.tsx
+@@ -1,10 +1,13 @@
+ import type { Metadata } from "next";
+ import { notFound } from "next/navigation";
+-import { getSeasonWeeks, getWeekRecap } from "@/lib/data/league";
++import { getSeasons, getSeasonWeeks, getWeekRecap } from "@/lib/data/league";
+ import { formatRecordValue } from "@/lib/records/format";
+ 
+ export async function generateStaticParams() {
+-  const years = [2024, 2025, 2026];
++  // Every season in the database except the 2023 inaugural season, which
++  // has never had recap pages. Derived from data so a new season's recaps
++  // build without a code change (audit F-15).
++  const years = (await getSeasons()).filter((year) => year !== 2023);
+   const all: { year: string; week: string }[] = [];
+   for (const year of years) {
+     const weeks = await getSeasonWeeks(year);
+diff --git a/src/lib/data/league.ts b/src/lib/data/league.ts
+index 5283468..b994489 100644
+--- a/src/lib/data/league.ts
++++ b/src/lib/data/league.ts
+@@ -861,33 +861,29 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
+ 
+   const rows = new Map<string, HeadToHeadRow>();
+   function ensureRow(franchiseId: string): HeadToHeadRow {
+-    if (!rows.has(franchiseId)) {
+-      rows.set(franchiseId, {
+-        franchiseId,
+-        managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
+-        isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
+-        matchups: 0,
+-        totalWins: 0,
+-        totalLosses: 0,
+-        totalTies: 0,
+-        pointsFor: 0,
+-        pointsAgainst: 0,
+-        cells: new Map<string, HeadToHeadCell>(),
+-      });
+-    }
+-    return rows.get(franchiseId)!;
++    const existing = rows.get(franchiseId);
++    if (existing) return existing;
++    const created: HeadToHeadRow = {
++      franchiseId,
++      managerName: nameByFranchiseId.get(franchiseId) ?? "Unknown",
++      isRetired: retiredByFranchiseId.get(franchiseId) ?? false,
++      matchups: 0,
++      totalWins: 0,
++      totalLosses: 0,
++      totalTies: 0,
++      pointsFor: 0,
++      pointsAgainst: 0,
++      cells: new Map<string, HeadToHeadCell>(),
++    };
++    rows.set(franchiseId, created);
++    return created;
+   }
+   function ensureCell(row: HeadToHeadRow, opponentId: string): HeadToHeadCell {
+-    if (!row.cells.has(opponentId)) {
+-      row.cells.set(opponentId, {
+-        wins: 0,
+-        losses: 0,
+-        ties: 0,
+-        pointsFor: 0,
+-        pointsAgainst: 0,
+-      });
+-    }
+-    return row.cells.get(opponentId)!;
++    const existing = row.cells.get(opponentId);
++    if (existing) return existing;
++    const created: HeadToHeadCell = { wins: 0, losses: 0, ties: 0, pointsFor: 0, pointsAgainst: 0 };
++    row.cells.set(opponentId, created);
++    return created;
+   }
+ 
+   for (const m of matchups) {
+diff --git a/src/lib/integrity/checks.test.ts b/src/lib/integrity/checks.test.ts
+index 409afd6..c629f63 100644
+--- a/src/lib/integrity/checks.test.ts
++++ b/src/lib/integrity/checks.test.ts
+@@ -24,8 +24,8 @@ const seasons: SeasonRow[] = [
+   { id: "s26", year: 2026, is_locked: false, regular_weeks: 14 },
+ ];
+ const teams: TeamRow[] = ["a", "b", "c", "d"].flatMap((t) => [
+-  { id: `${t}25`, season_id: "s25", franchise_id: `f${t}` },
+-  { id: `${t}26`, season_id: "s26", franchise_id: `f${t}` },
++  { id: `${t}25`, season_id: "s25", franchise_id: `f${t}`, name: `Team ${t.toUpperCase()}` },
++  { id: `${t}26`, season_id: "s26", franchise_id: `f${t}`, name: `Team ${t.toUpperCase()}` },
+ ]);
+ const franchises: FranchiseRow[] = ["a", "b", "c", "d"].map((t) => ({
+   id: `f${t}`,
+@@ -189,7 +189,7 @@ describe("checkLineupPointsFilled", () => {
+       { team_id: "c26", week: 2, is_starter: true, points: 5 },
+     ];
+     expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
+-      { rule: "lineup_missing", message: "2026 week 1: team c26 has no lineup rows" },
++      { rule: "lineup_missing", message: '2026 week 1: "Team C" (team c26) has no lineup rows' },
+     ]);
+   });
+ 
+@@ -200,10 +200,16 @@ describe("checkLineupPointsFilled", () => {
+     ]);
+   });
+ 
++  it("falls back to the team id when the team isn't in the team list", () => {
++    const extra = [...matchups, m({ id: "u1", season_id: "s26", week: 1, home_team_id: "a26", away_team_id: "unknown" })];
++    const out = checkLineupPointsFilled(seasons, teams, extra, lineups);
++    expect(out.map((v) => v.message)).toContain("2026 week 1: team unknown has no lineup rows");
++  });
++
+   it("fires when a team in a final week has no lineup rows at all", () => {
+     const bad = lineups.filter((l) => !(l.team_id === "d26" && l.week === 1));
+     expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
+-      { rule: "lineup_missing", message: "2026 week 1: team d26 has no lineup rows" },
++      { rule: "lineup_missing", message: '2026 week 1: "Team D" (team d26) has no lineup rows' },
+     ]);
+   });
+ });
+@@ -320,7 +326,7 @@ describe("checkFranchiseGuids", () => {
+ 
+   it("ignores a franchise that only played in locked seasons", () => {
+     const retired: FranchiseRow = { id: "fz", display_name: "Z", espn_owner_ids: [] };
+-    const withRetired = [...teams, { id: "z25", season_id: "s25", franchise_id: "fz" }];
++    const withRetired = [...teams, { id: "z25", season_id: "s25", franchise_id: "fz", name: "Zed" }];
+     expect(checkFranchiseGuids(seasons, withRetired, [...franchises, retired])).toEqual([]);
+   });
+ 
+@@ -343,9 +349,9 @@ describe("checkFranchiseGuids", () => {
+   });
+ 
+   it("fires when a team points at a missing franchise", () => {
+-    const bad = [...teams, { id: "z26", season_id: "s26", franchise_id: "gone" }];
++    const bad = [...teams, { id: "z26", season_id: "s26", franchise_id: "gone", name: "Ghost" }];
+     expect(checkFranchiseGuids(seasons, bad, franchises)).toEqual([
+-      { rule: "franchise_guid", message: "team z26 points at a missing franchise" },
++      { rule: "franchise_guid", message: '"Ghost" (team z26) points at a missing franchise' },
+     ]);
+   });
+ });
+diff --git a/src/lib/integrity/checks.ts b/src/lib/integrity/checks.ts
+index e860454..059138e 100644
+--- a/src/lib/integrity/checks.ts
++++ b/src/lib/integrity/checks.ts
+@@ -20,6 +20,8 @@ export interface TeamRow {
+   id: string;
+   season_id: string;
+   franchise_id: string;
++  /** That season's team name, used only to make messages readable. */
++  name: string;
+ }
+ 
+ export interface FranchiseRow {
+@@ -71,6 +73,14 @@ export function weekKey(seasonId: string, week: number): string {
+   return `${seasonId}:${week}`;
+ }
+ 
++function teamLabel(teams: readonly TeamRow[]): (teamId: string) => string {
++  const byId = new Map(teams.map((t) => [t.id, t.name]));
++  return (teamId) => {
++    const name = byId.get(teamId);
++    return name ? `"${name}" (team ${teamId})` : `team ${teamId}`;
++  };
++}
++
+ function seasonYear(seasons: readonly SeasonRow[]): (seasonId: string) => string {
+   const byId = new Map(seasons.map((s) => [s.id, s.year]));
+   return (seasonId) => String(byId.get(seasonId) ?? seasonId);
+@@ -175,13 +185,14 @@ export function checkLineupPointsFilled(
+   // A failed roster sync for one team leaves it with no rows at all, which
+   // the null-points check above can't see.
+   const hasRows = new Set(lineups.map((l) => `${l.team_id}:${l.week}`));
++  const labelOf = teamLabel(teams);
+   for (const m of matchups) {
+     if (!done.has(weekKey(m.season_id, m.week))) continue;
+     for (const teamId of [m.home_team_id, m.away_team_id]) {
+       if (!hasRows.has(`${teamId}:${m.week}`)) {
+         out.push({
+           rule: "lineup_missing",
+-          message: `${yearOf(m.season_id)} week ${m.week}: team ${teamId} has no lineup rows`,
++          message: `${yearOf(m.season_id)} week ${m.week}: ${labelOf(teamId)} has no lineup rows`,
+         });
+       }
+     }
+@@ -205,6 +216,7 @@ export function checkStarterSumsMatchScores(
+ ): Violation[] {
+   const yearOf = seasonYear(seasons);
+   const seasonOfTeam = new Map(teams.map((t) => [t.id, t.season_id]));
++  const labelOf = teamLabel(teams);
+ 
+   const starterSum = new Map<string, { sum: number; hasNull: boolean; rows: number }>();
+   for (const l of lineups) {
+@@ -235,7 +247,7 @@ export function checkStarterSumsMatchScores(
+         const seasonId = seasonOfTeam.get(teamId) ?? m.season_id;
+         out.push({
+           rule: "starter_sum",
+-          message: `${yearOf(seasonId)} week ${m.week}: team ${teamId} starters sum to ${entry.sum.toFixed(2)} but the matchup score is ${score.toFixed(2)}`,
++          message: `${yearOf(seasonId)} week ${m.week}: ${labelOf(teamId)} starters sum to ${entry.sum.toFixed(2)} but the matchup score is ${score.toFixed(2)}`,
+         });
+       }
+     }
+@@ -352,7 +364,7 @@ export function checkFranchiseGuids(
+   const franchiseIds = new Set(franchises.map((f) => f.id));
+   for (const t of teams) {
+     if (!franchiseIds.has(t.franchise_id)) {
+-      out.push({ rule: "franchise_guid", message: `team ${t.id} points at a missing franchise` });
++      out.push({ rule: "franchise_guid", message: `"${t.name}" (team ${t.id}) points at a missing franchise` });
+     }
+   }
+   return out;
+diff --git a/src/lib/providers/espn/normalize.ts b/src/lib/providers/espn/normalize.ts
+index 282abb6..295c81a 100644
+--- a/src/lib/providers/espn/normalize.ts
++++ b/src/lib/providers/espn/normalize.ts
+@@ -58,23 +58,27 @@ export function normalizeMatchups(
+   league: EspnLeagueResponse,
+   year: number,
+ ): NormalizedMatchup[] {
+-  const matchups = league.schedule
+-    .filter((m) => m.home?.teamId !== undefined && m.away?.teamId !== undefined)
+-    .map((m) => {
+-      const playoffBracket = mapEspnPlayoffTier(m.playoffTierType);
+-      return {
++  const matchups = league.schedule.flatMap((m): NormalizedMatchup[] => {
++    // Byes have no away team; skip them (narrowing instead of `!`).
++    const homeTeamId = m.home?.teamId;
++    const awayTeamId = m.away?.teamId;
++    if (homeTeamId === undefined || awayTeamId === undefined) return [];
++    const playoffBracket = mapEspnPlayoffTier(m.playoffTierType);
++    return [
++      {
+         year,
+         week: m.matchupPeriodId,
+-        homeExternalTeamId: String(m.home!.teamId),
+-        awayExternalTeamId: String(m.away!.teamId),
++        homeExternalTeamId: String(homeTeamId),
++        awayExternalTeamId: String(awayTeamId),
+         homeScore: m.home?.totalPoints ?? null,
+         awayScore: m.away?.totalPoints ?? null,
+         isPlayoff: playoffBracket !== null,
+         isChampionship: false,
+         isFinal: m.winner !== undefined && m.winner !== "UNDECIDED",
+         playoffBracket,
+-      };
+-    });
++      },
++    ];
++  });
+ 
+   // The championship is the single remaining "winners" bracket game, in
+   // the last week any "winners" bracket game was played that season.
+diff --git a/src/lib/records/engine.test.ts b/src/lib/records/engine.test.ts
+index c54c9f7..cd76046 100644
+--- a/src/lib/records/engine.test.ts
++++ b/src/lib/records/engine.test.ts
+@@ -174,7 +174,8 @@ describe("seasonAllPlayLuck", () => {
+       game({ franchiseId: "c", week: 2, points: 90, opponentFranchiseId: "a", opponentPoints: 50 }),
+     ];
+     const luck = seasonAllPlayLuck(games);
+-    const a = luck.find((l) => l.franchiseId === "a")!;
++    const a = luck.find((l) => l.franchiseId === "a");
++    if (!a) throw new Error("expected a luck row for franchise a");
+     expect(a.wouldBeWins).toBeCloseTo(1.0 + 0.0, 5); // week1: 1.0, week2: 0.0
+     // a's actual record: week1 win (beat b head-to-head), week2 loss (lost to c) -> 1 actual win
+     expect(a.actualWins).toBe(1);
+@@ -204,7 +205,8 @@ describe("seasonAllPlayLuck", () => {
+       game({ franchiseId: "d", seasonYear: 2024, week: 1, points: 190, opponentFranchiseId: "c", opponentPoints: 200 }),
+     ];
+     const luck = seasonAllPlayLuck(games);
+-    const a = luck.find((l) => l.franchiseId === "a")!;
++    const a = luck.find((l) => l.franchiseId === "a");
++    if (!a) throw new Error("expected a luck row for franchise a");
+     // a beats only b (beatCount 1 of 3 possible) -> would-be wins 1/3.
+     expect(a.wouldBeWins).toBeCloseTo(1 / 3, 5);
+     expect(a.actualWins).toBe(1);
+diff --git a/src/lib/records/engine.ts b/src/lib/records/engine.ts
+index 51eaa3f..4ca5140 100644
+--- a/src/lib/records/engine.ts
++++ b/src/lib/records/engine.ts
+@@ -193,17 +193,20 @@ function longestStreaksPerFranchise(
+         type === "win" ? game.points > game.opponentPoints : game.points < game.opponentPoints;
+ 
+       if (matches) {
+-        if (currentLength === 0) currentStart = game;
++        // A streak always starts at its first matching game, so the start is
++        // `game` itself when no streak is running (no `!` needed).
++        const start: TeamWeekResult = currentLength === 0 || currentStart === null ? game : currentStart;
++        currentStart = start;
+         currentLength += 1;
+         if (!best || currentLength > best.length) {
+           best = {
+             franchiseId,
+             length: currentLength,
+-            startSeasonYear: currentStart!.seasonYear,
+-            startWeek: currentStart!.week,
++            startSeasonYear: start.seasonYear,
++            startWeek: start.week,
+             endSeasonYear: game.seasonYear,
+             endWeek: game.week,
+-            crossSeason: currentStart!.seasonYear !== game.seasonYear,
++            crossSeason: start.seasonYear !== game.seasonYear,
+           };
+         }
+       } else {
+diff --git a/src/lib/supabase/client.ts b/src/lib/supabase/client.ts
+index ac73b9a..ce0a5c8 100644
+--- a/src/lib/supabase/client.ts
++++ b/src/lib/supabase/client.ts
+@@ -1,13 +1,15 @@
+ import { createBrowserClient } from "@supabase/ssr";
+ import type { Database } from "./database.types";
++import { getPublicEnv } from "@/lib/env";
+ 
+ /**
+  * Browser-side Supabase client. Uses the anon key and respects RLS.
+  * Safe to use in Client Components ("use client").
+  */
+ export function createClient() {
++  const env = getPublicEnv();
+   return createBrowserClient<Database>(
+-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
++    env.NEXT_PUBLIC_SUPABASE_URL,
++    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+   );
+ }
+diff --git a/src/lib/supabase/public.ts b/src/lib/supabase/public.ts
+index 2433373..8a6663a 100644
+--- a/src/lib/supabase/public.ts
++++ b/src/lib/supabase/public.ts
+@@ -1,5 +1,6 @@
+ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+ import type { Database } from "./database.types";
++import { getPublicEnv } from "@/lib/env";
+ 
+ /**
+  * Anon Supabase client for public, session-independent reads (league
+@@ -11,8 +12,9 @@ import type { Database } from "./database.types";
+  * anything gated by auth.uid().
+  */
+ export function createClient() {
++  const env = getPublicEnv();
+   return createSupabaseClient<Database>(
+-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
++    env.NEXT_PUBLIC_SUPABASE_URL,
++    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+   );
+ }
+diff --git a/src/lib/supabase/server.ts b/src/lib/supabase/server.ts
+index 2bb49c6..04ee6a8 100644
+--- a/src/lib/supabase/server.ts
++++ b/src/lib/supabase/server.ts
+@@ -1,6 +1,7 @@
+ import { createServerClient, type CookieOptions } from "@supabase/ssr";
+ import { cookies } from "next/headers";
+ import type { Database } from "./database.types";
++import { getPublicEnv } from "@/lib/env";
+ 
+ /**
+  * Server-side Supabase client for use in Server Components and Route
+@@ -8,11 +9,12 @@ import type { Database } from "./database.types";
+  * cookies. Never use this for privileged writes — use service-role.ts.
+  */
+ export async function createClient() {
++  const env = getPublicEnv();
+   const cookieStore = await cookies();
+ 
+   return createServerClient<Database>(
+-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
++    env.NEXT_PUBLIC_SUPABASE_URL,
++    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+     {
+       cookies: {
+         getAll() {
+diff --git a/src/lib/supabase/service-role.ts b/src/lib/supabase/service-role.ts
+index 3904239..c05afff 100644
+--- a/src/lib/supabase/service-role.ts
++++ b/src/lib/supabase/service-role.ts
+@@ -1,6 +1,7 @@
+ import "server-only";
+ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+ import type { Database } from "./database.types";
++import { getPublicEnv, getServiceRoleKey } from "@/lib/env";
+ 
+ /**
+  * Service-role Supabase client. BYPASSES RLS. Server-side only.
+@@ -12,8 +13,8 @@ import type { Database } from "./database.types";
+  */
+ export function createServiceRoleClient() {
+   return createSupabaseClient<Database>(
+-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
++    getPublicEnv().NEXT_PUBLIC_SUPABASE_URL,
++    getServiceRoleKey(),
+     {
+       auth: {
+         autoRefreshToken: false,
+diff --git a/src/lib/env.ts b/src/lib/env.ts
+new file mode 100644
+index 0000000..b231f3a
+--- /dev/null
++++ b/src/lib/env.ts
+@@ -0,0 +1,56 @@
++import { z } from "zod";
++
++/**
++ * Validated environment for the Supabase clients (audit F-19 / I-08).
++ *
++ * A missing GitHub Actions variable expands to "" rather than failing. Parsing
++ * here makes the build stop with a message naming the variable, instead of a
++ * vaguer error from deep inside supabase-js, and replaces the `process.env.X!` non-null
++ * assertions AGENTS.md bans.
++ *
++ * Each NEXT_PUBLIC_* variable is read by its literal name. Next inlines
++ * those at build time only for literal `process.env.NEXT_PUBLIC_...`
++ * expressions, so never pass `process.env` itself to the schema.
++ */
++
++const publicEnvSchema = z.object({
++  NEXT_PUBLIC_SUPABASE_URL: z
++    .string({ required_error: "NEXT_PUBLIC_SUPABASE_URL is not set" })
++    .refine((v) => v !== "", 'NEXT_PUBLIC_SUPABASE_URL is empty (a missing Actions variable expands to "")')
++    .refine((v) => v === "" || z.string().url().safeParse(v).success, "NEXT_PUBLIC_SUPABASE_URL is not a valid URL"),
++  NEXT_PUBLIC_SUPABASE_ANON_KEY: z
++    .string({ required_error: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" })
++    .min(20, "NEXT_PUBLIC_SUPABASE_ANON_KEY is empty or too short to be a real key"),
++});
++
++export type PublicEnv = z.infer<typeof publicEnvSchema>;
++
++function formatIssues(error: z.ZodError): string {
++  return error.issues.map((issue) => issue.message).join("; ");
++}
++
++/** Supabase URL and anon key, validated. Throws a readable error if either is
++ * missing or empty. */
++export function getPublicEnv(): PublicEnv {
++  const result = publicEnvSchema.safeParse({
++    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
++    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
++  });
++  if (!result.success) {
++    throw new Error(`Invalid Supabase environment: ${formatIssues(result.error)}`);
++  }
++  return result.data;
++}
++
++const serviceRoleKeySchema = z
++  .string({ required_error: "SUPABASE_SERVICE_ROLE_KEY is not set" })
++  .min(20, "SUPABASE_SERVICE_ROLE_KEY is empty or too short to be a real key");
++
++/** Server-only service-role key, validated. */
++export function getServiceRoleKey(): string {
++  const result = serviceRoleKeySchema.safeParse(process.env.SUPABASE_SERVICE_ROLE_KEY);
++  if (!result.success) {
++    throw new Error(`Invalid Supabase environment: ${formatIssues(result.error)}`);
++  }
++  return result.data;
++}
+diff --git a/src/lib/env.test.ts b/src/lib/env.test.ts
+new file mode 100644
+index 0000000..c303192
+--- /dev/null
++++ b/src/lib/env.test.ts
+@@ -0,0 +1,54 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { getPublicEnv, getServiceRoleKey } from "./env";
++
++const URL = "https://abcdefghijklmnop.supabase.co";
++const KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test";
++
++afterEach(() => {
++  vi.unstubAllEnvs();
++});
++
++describe("getPublicEnv", () => {
++  it("returns the URL and anon key when both are set", () => {
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", URL);
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", KEY);
++    expect(getPublicEnv()).toEqual({ NEXT_PUBLIC_SUPABASE_URL: URL, NEXT_PUBLIC_SUPABASE_ANON_KEY: KEY });
++  });
++
++  it('fails loudly on an empty URL, which is what a missing Actions variable becomes ("")', () => {
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", KEY);
++    expect(() => getPublicEnv()).toThrow(/NEXT_PUBLIC_SUPABASE_URL is empty/);
++    expect(() => getPublicEnv()).not.toThrow(/not a valid URL/);
++  });
++
++  it("fails on an empty anon key", () => {
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", URL);
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "");
++    expect(() => getPublicEnv()).toThrow(/NEXT_PUBLIC_SUPABASE_ANON_KEY is empty/);
++  });
++
++  it("fails on an unset variable", () => {
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", undefined);
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", KEY);
++    expect(() => getPublicEnv()).toThrow(/NEXT_PUBLIC_SUPABASE_URL is not set/);
++  });
++
++  it("fails on a URL that isn't a URL", () => {
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "ywkoycbycdhbpwezvdgy");
++    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", KEY);
++    expect(() => getPublicEnv()).toThrow(/not a valid URL/);
++  });
++});
++
++describe("getServiceRoleKey", () => {
++  it("returns the key when set", () => {
++    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", KEY);
++    expect(getServiceRoleKey()).toBe(KEY);
++  });
++
++  it("fails on an empty key", () => {
++    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
++    expect(() => getServiceRoleKey()).toThrow(/SUPABASE_SERVICE_ROLE_KEY is empty/);
++  });
++});

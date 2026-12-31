@@ -1,0 +1,1413 @@
+diff --git a/scripts/check-integrity.ts b/scripts/check-integrity.ts
+new file mode 100644
+index 0000000..b5e93b7
+--- /dev/null
++++ b/scripts/check-integrity.ts
+@@ -0,0 +1,134 @@
++/**
++ * Post-sync data-integrity check (plan P7, finding F-21).
++ *
++ * Read-only: it only SELECTs. Loads seasons, teams, franchises, matchups,
++ * lineup entries, transactions and sync_runs from Supabase, runs the pure
++ * rules in src/lib/integrity/checks.ts, prints every violation and exits 1
++ * if there are any, so the workflow fails and the Discord failure notice
++ * fires.
++ *
++ *   node --env-file=.env.local scripts/check-integrity.ts
++ *   node --env-file=.env.local scripts/check-integrity.ts --report   # never exits 1
++ *
++ * Runs on Node's built-in TypeScript support (Node >= 22.18), no tsx.
++ * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
++ * transactions and sync_runs are not public-read under RLS.
++ *
++ * Not wired into sync.yml yet: P1 is changing that file. Until P3 fills
++ * 2026 lineup points, the lineup_points_null rule reports every final 2026
++ * week by design.
++ */
++
++import { createClient } from "@supabase/supabase-js";
++import type { Database } from "../src/lib/supabase/database.types.ts";
++import { fetchAllRows } from "../src/lib/data/fetchAllRows.ts";
++import {
++  checkFinalMatchupsHaveScores,
++  checkFranchiseGuids,
++  checkLineupPointsFilled,
++  checkLockedSeasonChampionship,
++  checkRegularSeasonMatchupCounts,
++  checkStarterSumsMatchScores,
++  checkTransactionCountNotDropped,
++  maxTransactionCounts,
++  type Violation,
++} from "../src/lib/integrity/checks.ts";
++
++function requireEnv(name: string): string {
++  const value = process.env[name];
++  if (value == null || value === "") {
++    throw new Error(`${name} is not set (an empty Actions variable expands to "")`);
++  }
++  return value;
++}
++
++async function main(): Promise<number> {
++  const reportOnly = process.argv.includes("--report");
++  const supabase = createClient<Database>(
++    requireEnv("NEXT_PUBLIC_SUPABASE_URL"),
++    requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
++  );
++
++  const [seasons, teams, franchises, matchups, lineups, transactions, syncRuns] = await Promise.all([
++    fetchAllRows((from, to) =>
++      supabase.from("seasons").select("id, year, is_locked, regular_weeks").order("id").range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase.from("teams").select("id, season_id, franchise_id").order("id").range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase.from("franchises").select("id, display_name, espn_owner_ids").order("id").range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("matchups")
++        .select(
++          "id, season_id, week, home_team_id, away_team_id, home_score, away_score, is_playoff, is_championship, is_final",
++        )
++        .order("id")
++        .range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase.from("lineup_entries").select("team_id, week, is_starter, points").order("id").range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase.from("transactions").select("id, season_id").order("id").range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("sync_runs")
++        .select("message")
++        .eq("status", "success")
++        .order("id")
++        .range(from, to),
++    ),
++  ]);
++
++  const violations: Violation[] = [
++    ...checkRegularSeasonMatchupCounts(seasons, teams, matchups),
++    ...checkFinalMatchupsHaveScores(seasons, matchups),
++    ...checkLineupPointsFilled(seasons, teams, matchups, lineups),
++    ...checkStarterSumsMatchScores(seasons, teams, matchups, lineups),
++    ...checkLockedSeasonChampionship(seasons, matchups),
++    ...checkFranchiseGuids(seasons, teams, franchises),
++  ];
++
++  const maxSeen = maxTransactionCounts(syncRuns.map((r) => r.message));
++  const txBySeason = new Map<string, number>();
++  for (const t of transactions) txBySeason.set(t.season_id, (txBySeason.get(t.season_id) ?? 0) + 1);
++  for (const s of seasons) {
++    violations.push(
++      ...checkTransactionCountNotDropped(s.year, txBySeason.get(s.id) ?? 0, maxSeen.get(s.year) ?? null),
++    );
++  }
++  if (maxSeen.size === 0) {
++    console.log("note: no sync_runs message uses the P1 JSON contract yet, so the transaction-count rule has no baseline.");
++  }
++
++  console.log(
++    `Checked ${seasons.length} seasons, ${teams.length} teams, ${matchups.length} matchups, ` +
++      `${lineups.length} lineup rows, ${transactions.length} transactions.`,
++  );
++  if (violations.length === 0) {
++    console.log("Integrity check passed.");
++    return 0;
++  }
++
++  const byRule = new Map<string, Violation[]>();
++  for (const v of violations) byRule.set(v.rule, [...(byRule.get(v.rule) ?? []), v]);
++  for (const [rule, list] of byRule) {
++    console.error(`\n${rule}: ${list.length} violation(s)`);
++    for (const v of list.slice(0, 25)) console.error(`  - ${v.message}`);
++    if (list.length > 25) console.error(`  ... and ${list.length - 25} more`);
++  }
++  console.error(`\nIntegrity check found ${violations.length} violation(s).`);
++  return reportOnly ? 0 : 1;
++}
++
++main().then(
++  (code) => process.exit(code),
++  (err: unknown) => {
++    console.error(err);
++    process.exit(1);
++  },
++);
+diff --git a/src/lib/data/fetchAllRows.test.ts b/src/lib/data/fetchAllRows.test.ts
+new file mode 100644
+index 0000000..a70cfb1
+--- /dev/null
++++ b/src/lib/data/fetchAllRows.test.ts
+@@ -0,0 +1,116 @@
++import { describe, expect, it } from "vitest";
++import { chunk, fetchAllRows, fetchAllRowsIn, PAGE_SIZE } from "./fetchAllRows";
++
++/** A fake table that, like PostgREST, silently caps every response at
++ * `cap` rows and serves the inclusive range [from, to]. */
++function fakeTable(total: number, cap = PAGE_SIZE) {
++  const rows = Array.from({ length: total }, (_, i) => ({ id: i }));
++  const calls: [number, number][] = [];
++  const page = (from: number, to: number) => {
++    calls.push([from, to]);
++    const end = Math.min(to + 1, from + cap);
++    return Promise.resolve({ data: rows.slice(from, end), error: null });
++  };
++  return { rows, calls, page };
++}
++
++describe("fetchAllRows", () => {
++  it("returns every row across pages of 1000/1000/250 (the I-02 bug: one request returned only 1000)", async () => {
++    const t = fakeTable(2250);
++    const out = await fetchAllRows(t.page);
++    expect(out).toHaveLength(2250);
++    expect(out.map((r) => r.id)).toEqual(t.rows.map((r) => r.id));
++    expect(t.calls).toEqual([
++      [0, 999],
++      [1000, 1999],
++      [2000, 2999],
++      [2250, 3249],
++    ]);
++  });
++
++  it("still returns every row when the server caps below the page size", async () => {
++    // e.g. the hosted project's max_rows lowered to 400 in the dashboard
++    const t = fakeTable(2250, 400);
++    const out = await fetchAllRows(t.page);
++    expect(out.map((r) => r.id)).toEqual(t.rows.map((r) => r.id));
++  });
++
++  it("stops after one empty page when the total is an exact multiple of the page size", async () => {
++    const t = fakeTable(2000);
++    const out = await fetchAllRows(t.page);
++    expect(out).toHaveLength(2000);
++    expect(t.calls).toHaveLength(3);
++  });
++
++  it("returns an empty list for an empty table", async () => {
++    const t = fakeTable(0);
++    expect(await fetchAllRows(t.page)).toEqual([]);
++  });
++
++  it("treats null data as an empty page", async () => {
++    const out = await fetchAllRows(() => Promise.resolve({ data: null, error: null }));
++    expect(out).toEqual([]);
++  });
++
++  it("throws the query error instead of returning partial data", async () => {
++    const boom = new Error("gateway timeout");
++    let n = 0;
++    const page = (from: number, to: number) => {
++      n += 1;
++      if (n === 2) return Promise.resolve({ data: null, error: boom });
++      return fakeTable(5000).page(from, to);
++    };
++    await expect(fetchAllRows(page)).rejects.toBe(boom);
++  });
++});
++
++describe("fetchAllRows guards", () => {
++  it("throws instead of hanging when a query ignores the range", async () => {
++    const rows = [{ id: 1 }, { id: 2 }];
++    await expect(fetchAllRows(() => Promise.resolve({ data: rows, error: null }))).rejects.toThrow(
++      /no empty page/,
++    );
++  });
++
++  it("throws when a page is larger than the requested range", async () => {
++    const rows = Array.from({ length: 5 }, (_, i) => ({ id: i }));
++    await expect(fetchAllRows(() => Promise.resolve({ data: rows, error: null }), 2)).rejects.toThrow(
++      /got 5 rows for a 2-row range/,
++    );
++  });
++});
++
++describe("chunk", () => {
++  it("splits into chunks of the given size with a short tail", () => {
++    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
++    expect(chunk([], 3)).toEqual([]);
++  });
++});
++
++describe("fetchAllRowsIn", () => {
++  it("pages each id chunk and concatenates the results", async () => {
++    const ids = Array.from({ length: 250 }, (_, i) => i);
++    const seen: number[][] = [];
++    const out = await fetchAllRowsIn(
++      ids,
++      (idChunk, from, to) => {
++        if (from === 0) seen.push(idChunk);
++        const rows = idChunk.map((id) => ({ id }));
++        return Promise.resolve({ data: rows.slice(from, to + 1), error: null });
++      },
++      100,
++    );
++    expect(seen.map((c) => c.length)).toEqual([100, 100, 50]);
++    expect(out.map((r) => r.id)).toEqual(ids);
++  });
++
++  it("makes no requests for an empty id list", async () => {
++    let calls = 0;
++    const out = await fetchAllRowsIn([], () => {
++      calls += 1;
++      return Promise.resolve({ data: [], error: null });
++    });
++    expect(out).toEqual([]);
++    expect(calls).toBe(0);
++  });
++});
+diff --git a/src/lib/data/fetchAllRows.ts b/src/lib/data/fetchAllRows.ts
+new file mode 100644
+index 0000000..e3e7d81
+--- /dev/null
++++ b/src/lib/data/fetchAllRows.ts
+@@ -0,0 +1,77 @@
++/**
++ * Read every row of a query, page by page.
++ *
++ * PostgREST caps a single response at `max_rows` (1,000 on this project, see
++ * supabase/config.toml), and a capped response is NOT an error: the extra
++ * rows are silently dropped. Any read of a table that grows each week
++ * (lineup_entries, matchups, draft_picks, players, stat_lines,
++ * draft_pick_grades) must go through this helper.
++ *
++ * `buildPage` must return a fresh query for the given inclusive range and
++ * must apply `.order(...)` on a unique column so pages don't overlap or skip
++ * rows. Pages are separate requests, not one snapshot: a sync that rewrites
++ * the table mid-read can still skip or repeat rows, which is acceptable for a
++ * static build.
++ */
++
++export const PAGE_SIZE = 1000;
++
++/** Hard stop so a query that forgets `.range()` fails instead of hanging. */
++export const MAX_PAGES = 10_000;
++
++export interface PageResult<T> {
++  data: T[] | null;
++  error: unknown;
++}
++
++export async function fetchAllRows<T>(
++  buildPage: (from: number, to: number) => PromiseLike<PageResult<T>>,
++  pageSize: number = PAGE_SIZE,
++): Promise<T[]> {
++  const rows: T[] = [];
++  for (let pages = 1; ; pages += 1) {
++    if (pages > MAX_PAGES) {
++      throw new Error(
++        `fetchAllRows: no empty page after ${MAX_PAGES} pages. Does the query apply .range(from, to)?`,
++      );
++    }
++    const from = rows.length;
++    const to = from + pageSize - 1;
++    const { data, error } = await buildPage(from, to);
++    if (error) throw error;
++    const page = data ?? [];
++    if (page.length > to - from + 1) {
++      throw new Error(
++        `fetchAllRows: got ${page.length} rows for a ${pageSize}-row range. Does the query apply .range(from, to)?`,
++      );
++    }
++    // Advance by what actually came back and stop only on an empty page.
++    // If the hosted project's max_rows were ever below pageSize, every page
++    // would come back "short"; stopping there (or stepping by pageSize)
++    // would silently drop rows again. Costs one extra request per read.
++    if (page.length === 0) return rows;
++    rows.push(...page);
++  }
++}
++
++/** Split a list into chunks, so long `.in(...)` filters stay well under URL
++ * length limits. */
++export function chunk<T>(items: readonly T[], size: number): T[][] {
++  const out: T[][] = [];
++  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
++  return out;
++}
++
++/** Page through a query for each chunk of ids and concatenate the results. */
++export async function fetchAllRowsIn<T, Id>(
++  ids: readonly Id[],
++  buildPage: (idChunk: Id[], from: number, to: number) => PromiseLike<PageResult<T>>,
++  chunkSize = 100,
++): Promise<T[]> {
++  const results = await Promise.all(
++    chunk(ids, chunkSize).map((idChunk) =>
++      fetchAllRows<T>((from, to) => buildPage(idChunk, from, to)),
++    ),
++  );
++  return results.flat();
++}
+diff --git a/src/lib/data/league.ts b/src/lib/data/league.ts
+index fd11fb8..5283468 100644
+--- a/src/lib/data/league.ts
++++ b/src/lib/data/league.ts
+@@ -14,6 +14,7 @@
+  */
+ 
+ import { createClient } from "@/lib/supabase/public";
++import { fetchAllRows, fetchAllRowsIn } from "./fetchAllRows";
+ 
+ export interface Manager {
+   franchiseId: string;
+@@ -524,54 +525,68 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+   const teamIds = teams.map((t) => t.id);
+   const seasonIds = [...new Set(teams.map((t) => t.season_id))];
+ 
+-  const [
+-    { data: seasons, error: seasonsErr },
+-    { data: lineupEntries, error: lineupErr },
+-    { data: matchups, error: matchupsErr },
+-    { data: draftPicks, error: draftPicksErr },
+-  ] = await Promise.all([
+-    supabase.from("seasons").select("id, year").in("id", seasonIds),
+-    supabase
+-      .from("lineup_entries")
+-      .select("player_id, team_id, points, is_starter")
+-      .in("team_id", teamIds),
+-    supabase
+-      .from("matchups")
+-      .select("home_team_id, away_team_id, home_score, away_score, is_playoff")
+-      .eq("is_playoff", true)
+-      .in("season_id", seasonIds),
+-    supabase
+-      .from("draft_picks")
+-      .select("id, season_id, round, overall_pick, player_id, team_id")
+-      .in("team_id", teamIds),
+-  ]);
++  // lineup_entries alone passes 1,000 rows for a four-season manager, so
++  // every growing table is read through fetchAllRows (see I-02).
++  const [{ data: seasons, error: seasonsErr }, lineupEntries, matchups, draftPicks] =
++    await Promise.all([
++      supabase.from("seasons").select("id, year").in("id", seasonIds),
++      fetchAllRows((from, to) =>
++        supabase
++          .from("lineup_entries")
++          .select("player_id, team_id, points, is_starter")
++          .in("team_id", teamIds)
++          .order("id")
++          .range(from, to),
++      ),
++      fetchAllRows((from, to) =>
++        supabase
++          .from("matchups")
++          .select("home_team_id, away_team_id, home_score, away_score, is_playoff")
++          .eq("is_playoff", true)
++          .in("season_id", seasonIds)
++          .order("id")
++          .range(from, to),
++      ),
++      fetchAllRows((from, to) =>
++        supabase
++          .from("draft_picks")
++          .select("id, season_id, round, overall_pick, player_id, team_id")
++          .in("team_id", teamIds)
++          .order("id")
++          .range(from, to),
++      ),
++    ]);
+   if (seasonsErr) throw seasonsErr;
+-  if (lineupErr) throw lineupErr;
+-  if (matchupsErr) throw matchupsErr;
+-  if (draftPicksErr) throw draftPicksErr;
+ 
+   const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
+ 
+   const playerIds = [
+     ...new Set([
+-      ...(lineupEntries ?? []).map((e) => e.player_id),
+-      ...(draftPicks ?? []).map((p) => p.player_id).filter((id): id is string => id != null),
++      ...lineupEntries.map((e) => e.player_id),
++      ...draftPicks.map((p) => p.player_id).filter((id): id is string => id != null),
+     ]),
+   ];
+-  const { data: players, error: playersErr } = await supabase
+-    .from("players")
+-    .select("id, full_name, position")
+-    .in("id", playerIds.length > 0 ? playerIds : [""]);
+-  if (playersErr) throw playersErr;
+-  const playerById = new Map((players ?? []).map((p) => [p.id, p]));
+-
+-  const draftPickIds = (draftPicks ?? []).map((p) => p.id);
+-  const { data: grades, error: gradesErr } = await supabase
+-    .from("draft_pick_grades")
+-    .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, reach_value, draft_night_grade")
+-    .in("draft_pick_id", draftPickIds.length > 0 ? draftPickIds : [""]);
+-  if (gradesErr) throw gradesErr;
+-  const gradeByPickId = new Map((grades ?? []).map((g) => [g.draft_pick_id, g]));
++  // Chunked so hundreds of ids never build an over-long request URL.
++  const players = await fetchAllRowsIn(playerIds, (ids, from, to) =>
++    supabase
++      .from("players")
++      .select("id, full_name, position")
++      .in("id", ids)
++      .order("id")
++      .range(from, to),
++  );
++  const playerById = new Map(players.map((p) => [p.id, p]));
++
++  const draftPickIds = draftPicks.map((p) => p.id);
++  const grades = await fetchAllRowsIn(draftPickIds, (ids, from, to) =>
++    supabase
++      .from("draft_pick_grades")
++      .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, reach_value, draft_night_grade")
++      .in("draft_pick_id", ids)
++      .order("draft_pick_id")
++      .range(from, to),
++  );
++  const gradeByPickId = new Map(grades.map((g) => [g.draft_pick_id, g]));
+ 
+   const seasonTrend: ManagerSeasonPoint[] = teams
+     .map((t) => ({
+@@ -602,7 +617,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+ 
+   // Playoff wins
+   const teamIdSet = new Set(teamIds);
+-  const playoffWins = (matchups ?? []).filter((m) => {
++  const playoffWins = matchups.filter((m) => {
+     const homeIsUs = teamIdSet.has(m.home_team_id);
+     const awayIsUs = teamIdSet.has(m.away_team_id);
+     if (!homeIsUs && !awayIsUs) return false;
+@@ -612,12 +627,12 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+   }).length;
+ 
+   // Roster turnover + strongest position + top scorers
+-  const uniquePlayersRostered = new Set((lineupEntries ?? []).map((e) => e.player_id)).size;
++  const uniquePlayersRostered = new Set(lineupEntries.map((e) => e.player_id)).size;
+ 
+   const pointsByPosition = new Map<string, number>();
+   const pointsByPlayer = new Map<string, number>();
+   const seasonsByPlayer = new Map<string, Set<number>>();
+-  for (const entry of lineupEntries ?? []) {
++  for (const entry of lineupEntries) {
+     if (entry.points == null) continue;
+     const player = playerById.get(entry.player_id);
+     if (player) {
+@@ -653,12 +668,14 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+         seasons: [...(seasonsByPlayer.get(playerId) ?? [])].sort((a, b) => a - b),
+       };
+     })
+-    .sort((a, b) => b.totalPoints - a.totalPoints)
++    // Explicit tiebreak by name: rows are read in id order, so input order
++    // carries no meaning (I-02).
++    .sort((a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name))
+     .slice(0, 5);
+ 
+   const startsByPlayer = new Map<string, number>();
+   const seasonsStartedByPlayer = new Map<string, Set<number>>();
+-  for (const entry of lineupEntries ?? []) {
++  for (const entry of lineupEntries) {
+     if (!entry.is_starter) continue;
+     startsByPlayer.set(entry.player_id, (startsByPlayer.get(entry.player_id) ?? 0) + 1);
+     const year = yearBySeasonId.get(teams.find((t) => t.id === entry.team_id)?.season_id ?? "");
+@@ -668,8 +685,11 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+       seasonsStartedByPlayer.set(entry.player_id, set);
+     }
+   }
+-  const favoritePlayerEntry = [...startsByPlayer.entries()]
+-    .sort((a, b) => b[1] - a[1])[0];
++  const favoritePlayerEntry = [...startsByPlayer.entries()].sort(
++    (a, b) =>
++      b[1] - a[1] ||
++      (playerById.get(a[0])?.full_name ?? "").localeCompare(playerById.get(b[0])?.full_name ?? ""),
++  )[0];
+   const favoritePlayer = favoritePlayerEntry
+     ? (() => {
+         const [playerId, starts] = favoritePlayerEntry;
+@@ -685,11 +705,11 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+     : null;
+ 
+   // #1 overall picks
+-  const numberOneOverallPicks = (draftPicks ?? []).filter((p) => p.overall_pick === 1).length;
++  const numberOneOverallPicks = draftPicks.filter((p) => p.overall_pick === 1).length;
+ 
+   // Best draft picks by VOE (Regrade), falling back to Draft Night Grade
+   // context alongside it — see draft_pick_grades comment above.
+-  const bestDraftPicks: ManagerDraftPick[] = (draftPicks ?? [])
++  const bestDraftPicks: ManagerDraftPick[] = draftPicks
+     .map((pick) => {
+       const grade = gradeByPickId.get(pick.id);
+       const player = pick.player_id ? playerById.get(pick.player_id) : null;
+@@ -708,10 +728,10 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+       };
+     })
+     .filter((p) => p.voe != null)
+-    .sort((a, b) => (b.voe ?? 0) - (a.voe ?? 0))
++    .sort((a, b) => (b.voe ?? 0) - (a.voe ?? 0) || a.year - b.year || a.overallPick - b.overallPick)
+     .slice(0, 5);
+ 
+-  const draftPicksWithGrades: ManagerDraftPick[] = (draftPicks ?? []).map((pick) => {
++  const draftPicksWithGrades: ManagerDraftPick[] = draftPicks.map((pick) => {
+     const grade = gradeByPickId.get(pick.id);
+     const player = pick.player_id ? playerById.get(pick.player_id) : null;
+     return {
+@@ -730,7 +750,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+   });
+   const worstDraftPicks: ManagerDraftPick[] = draftPicksWithGrades
+     .filter((p) => p.voe != null)
+-    .sort((a, b) => (a.voe ?? 0) - (b.voe ?? 0))
++    .sort((a, b) => (a.voe ?? 0) - (b.voe ?? 0) || a.year - b.year || a.overallPick - b.overallPick)
+     .slice(0, 5);
+ 
+   // Rivalries: reuses the same regular-season, non-2023 matchup data as
+@@ -750,7 +770,7 @@ export async function getManagerDetail(franchiseId: string): Promise<ManagerDeta
+           pointsAgainst: cell.pointsAgainst,
+           games: cell.wins + cell.losses + cell.ties,
+         }))
+-        .sort((a, b) => b.games - a.games)
++        .sort((a, b) => b.games - a.games || b.wins - a.wins || a.opponentName.localeCompare(b.opponentName))
+     : [];
+ 
+   return {
+@@ -811,21 +831,25 @@ export interface HeadToHeadRow {
+  * every matchup in the current week, every week, until the season ends. */
+ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
+   const supabase = createClient();
++  // All-time regular-season matchups grow ~70 a season, so page them.
+   const [
+-    { data: matchups, error: matchupsErr },
++    matchups,
+     { data: teams, error: teamsErr },
+     { data: seasons, error: seasonsErr },
+     { data: franchises, error: franchisesErr },
+   ] = await Promise.all([
+-    supabase
+-      .from("matchups")
+-      .select("home_team_id, away_team_id, home_score, away_score, is_playoff, is_final, season_id")
+-      .eq("is_playoff", false),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("matchups")
++        .select("home_team_id, away_team_id, home_score, away_score, is_playoff, is_final, season_id")
++        .eq("is_playoff", false)
++        .order("id")
++        .range(from, to),
++    ),
+     supabase.from("teams").select("id, franchise_id, season_id"),
+     supabase.from("seasons").select("id, year"),
+     supabase.from("franchises").select("id, display_name, retired_season"),
+   ]);
+-  if (matchupsErr) throw matchupsErr;
+   if (teamsErr) throw teamsErr;
+   if (seasonsErr) throw seasonsErr;
+   if (franchisesErr) throw franchisesErr;
+@@ -866,7 +890,7 @@ export async function getHeadToHead(): Promise<HeadToHeadRow[]> {
+     return row.cells.get(opponentId)!;
+   }
+ 
+-  for (const m of matchups ?? []) {
++  for (const m of matchups) {
+     const year = yearBySeasonId.get(m.season_id);
+     if (year === 2023) continue;
+     const homeId = franchiseByTeamId.get(m.home_team_id);
+@@ -936,39 +960,52 @@ export interface DraftBoardPick {
+  * than filtering them out. */
+ export async function getDraftBoard(): Promise<DraftBoardPick[]> {
+   const supabase = createClient();
++  // draft_picks, players and draft_pick_grades all grow every season, so they
++  // are paged past the 1,000-row cap (see I-02).
+   const [
+     { data: seasons, error: seasonsErr },
+-    { data: picks, error: picksErr },
+-    { data: players, error: playersErr },
++    picks,
++    players,
+     { data: franchises, error: franchisesErr },
+     { data: teams, error: teamsErr },
+   ] = await Promise.all([
+     supabase.from("seasons").select("id, year"),
+-    supabase
+-      .from("draft_picks")
+-      .select("id, season_id, round, pick_in_round, overall_pick, team_id, player_id, keeper"),
+-    supabase.from("players").select("id, full_name, position, nfl_team"),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("draft_picks")
++        .select("id, season_id, round, pick_in_round, overall_pick, team_id, player_id, keeper")
++        .order("id")
++        .range(from, to),
++    ),
++    fetchAllRows((from, to) =>
++      supabase
++        .from("players")
++        .select("id, full_name, position, nfl_team")
++        .order("id")
++        .range(from, to),
++    ),
+     supabase.from("franchises").select("id, display_name"),
+     supabase.from("teams").select("id, franchise_id, season_id"),
+   ]);
+   if (seasonsErr) throw seasonsErr;
+-  if (picksErr) throw picksErr;
+-  if (playersErr) throw playersErr;
+   if (franchisesErr) throw franchisesErr;
+   if (teamsErr) throw teamsErr;
+ 
+   const yearBySeasonId = new Map((seasons ?? []).map((s) => [s.id, s.year]));
+-  const playerById = new Map((players ?? []).map((p) => [p.id, p]));
++  const playerById = new Map(players.map((p) => [p.id, p]));
+   const nameByFranchiseId = new Map((franchises ?? []).map((f) => [f.id, f.display_name]));
+   const franchiseByTeamId = new Map((teams ?? []).map((t) => [t.id, t.franchise_id]));
+ 
+-  const { data: grades, error: gradesErr } = await supabase
+-    .from("draft_pick_grades")
+-    .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, draft_night_grade");
+-  if (gradesErr) throw gradesErr;
+-  const gradeByPickId = new Map((grades ?? []).map((g) => [g.draft_pick_id, g]));
++  const grades = await fetchAllRows((from, to) =>
++    supabase
++      .from("draft_pick_grades")
++      .select("draft_pick_id, season_points, voe, regrade_grade, adp_at_pick, draft_night_grade")
++      .order("draft_pick_id")
++      .range(from, to),
++  );
++  const gradeByPickId = new Map(grades.map((g) => [g.draft_pick_id, g]));
+ 
+-  return (picks ?? [])
++  return picks
+     .map((p) => {
+       const player = p.player_id ? playerById.get(p.player_id) : null;
+       const franchiseId = franchiseByTeamId.get(p.team_id) ?? "";
+diff --git a/src/lib/integrity/checks.test.ts b/src/lib/integrity/checks.test.ts
+new file mode 100644
+index 0000000..409afd6
+--- /dev/null
++++ b/src/lib/integrity/checks.test.ts
+@@ -0,0 +1,351 @@
++import { describe, expect, it } from "vitest";
++import {
++  checkFinalMatchupsHaveScores,
++  checkFranchiseGuids,
++  checkLineupPointsFilled,
++  checkLockedSeasonChampionship,
++  checkRegularSeasonMatchupCounts,
++  checkStarterSumsMatchScores,
++  checkTransactionCountNotDropped,
++  finalWeeks,
++  maxTransactionCounts,
++  transactionCountFromSyncMessage,
++  type FranchiseRow,
++  type LineupRow,
++  type MatchupRow,
++  type SeasonRow,
++  type TeamRow,
++} from "./checks";
++
++// A healthy 4-team season: 2 regular-season matchups in week 1 (final),
++// week 2 in progress, and a locked season with one championship.
++const seasons: SeasonRow[] = [
++  { id: "s25", year: 2025, is_locked: true, regular_weeks: 14 },
++  { id: "s26", year: 2026, is_locked: false, regular_weeks: 14 },
++];
++const teams: TeamRow[] = ["a", "b", "c", "d"].flatMap((t) => [
++  { id: `${t}25`, season_id: "s25", franchise_id: `f${t}` },
++  { id: `${t}26`, season_id: "s26", franchise_id: `f${t}` },
++]);
++const franchises: FranchiseRow[] = ["a", "b", "c", "d"].map((t) => ({
++  id: `f${t}`,
++  display_name: t.toUpperCase(),
++  espn_owner_ids: [`{guid-${t}}`],
++}));
++
++function m(partial: Partial<MatchupRow> & Pick<MatchupRow, "id" | "season_id" | "week">): MatchupRow {
++  return {
++    home_team_id: "a26",
++    away_team_id: "b26",
++    home_score: 100,
++    away_score: 90,
++    is_playoff: false,
++    is_championship: false,
++    is_final: true,
++    ...partial,
++  };
++}
++
++const matchups: MatchupRow[] = [
++  m({ id: "m1", season_id: "s26", week: 1, home_team_id: "a26", away_team_id: "b26", home_score: 30, away_score: 25 }),
++  m({ id: "m2", season_id: "s26", week: 1, home_team_id: "c26", away_team_id: "d26", home_score: 20, away_score: 10 }),
++  m({ id: "m3", season_id: "s26", week: 2, home_team_id: "a26", away_team_id: "c26", is_final: false, home_score: 0, away_score: 0 }),
++  m({ id: "m4", season_id: "s26", week: 2, home_team_id: "b26", away_team_id: "d26", is_final: false, home_score: 0, away_score: 0 }),
++  m({ id: "c1", season_id: "s25", week: 17, home_team_id: "a25", away_team_id: "b25", is_playoff: true, is_championship: true }),
++];
++
++const lineups: LineupRow[] = [
++  { team_id: "a26", week: 1, is_starter: true, points: 10 },
++  { team_id: "a26", week: 1, is_starter: true, points: 20 },
++  { team_id: "a26", week: 1, is_starter: false, points: 7 },
++  { team_id: "b26", week: 1, is_starter: true, points: 25 },
++  { team_id: "c26", week: 1, is_starter: true, points: 20 },
++  { team_id: "d26", week: 1, is_starter: true, points: 10 },
++  { team_id: "a25", week: 17, is_starter: true, points: 100 },
++  { team_id: "b25", week: 17, is_starter: true, points: 90 },
++  // Week 2 is in progress: nulls here must not be reported.
++  { team_id: "a26", week: 2, is_starter: true, points: null },
++];
++
++describe("healthy data", () => {
++  it("passes every rule", () => {
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, matchups)).toEqual([]);
++    expect(checkFinalMatchupsHaveScores(seasons, matchups)).toEqual([]);
++    expect(checkLineupPointsFilled(seasons, teams, matchups, lineups)).toEqual([]);
++    expect(checkStarterSumsMatchScores(seasons, teams, matchups, lineups)).toEqual([]);
++    expect(checkLockedSeasonChampionship(seasons, matchups)).toEqual([]);
++    expect(checkFranchiseGuids(seasons, teams, franchises)).toEqual([]);
++  });
++});
++
++describe("finalWeeks", () => {
++  it("includes a week only when every matchup in it is final", () => {
++    expect([...finalWeeks(matchups)].sort()).toEqual(["s25:17", "s26:1"]);
++  });
++
++  it("excludes a week still waiting on its Monday game", () => {
++    const partly = [
++      m({ id: "p1", season_id: "s26", week: 3, is_final: true }),
++      m({ id: "p2", season_id: "s26", week: 3, is_final: false }),
++    ];
++    expect(finalWeeks(partly).has("s26:3")).toBe(false);
++  });
++});
++
++describe("checkRegularSeasonMatchupCounts", () => {
++  it("fires on a duplicated matchup (an overlapping sync, F-05/F-06)", () => {
++    const bad = [...matchups, m({ id: "dup", season_id: "s26", week: 1 })];
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, bad)).toEqual([
++      { rule: "matchup_count", message: "2026 week 1: 3 regular-season matchups, expected 2" },
++    ]);
++  });
++
++  it("fires on a missing matchup (a failed delete-then-insert)", () => {
++    const bad = matchups.filter((x) => x.id !== "m2");
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, bad)).toHaveLength(1);
++  });
++
++  it("fires when a whole week between synced weeks is missing", () => {
++    const bad = [
++      ...matchups,
++      m({ id: "w3a", season_id: "s26", week: 3, home_team_id: "a26", away_team_id: "d26" }),
++      m({ id: "w3b", season_id: "s26", week: 3, home_team_id: "b26", away_team_id: "c26" }),
++    ].filter((x) => x.week !== 2 || x.season_id !== "s26");
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, bad)).toEqual([
++      { rule: "matchup_count", message: "2026 week 2: no regular-season matchups, but later weeks have them" },
++    ]);
++  });
++
++  it("fires when week 1 is missing", () => {
++    const bad = matchups.filter((x) => !(x.season_id === "s26" && x.week === 1));
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, bad)).toEqual([
++      { rule: "matchup_count", message: "2026 week 1: no regular-season matchups, but later weeks have them" },
++    ]);
++  });
++
++  it("checks gaps only up to regular_weeks", () => {
++    const short = (regular_weeks: number): SeasonRow[] => [{ id: "s26", year: 2026, is_locked: false, regular_weeks }];
++    const rows = [
++      m({ id: "a1", season_id: "s26", week: 1, home_team_id: "a26", away_team_id: "b26" }),
++      m({ id: "a2", season_id: "s26", week: 1, home_team_id: "c26", away_team_id: "d26" }),
++      m({ id: "a3", season_id: "s26", week: 3, home_team_id: "a26", away_team_id: "c26" }),
++      m({ id: "a4", season_id: "s26", week: 3, home_team_id: "b26", away_team_id: "d26" }),
++    ];
++    const t26 = teams.filter((t) => t.season_id === "s26");
++    expect(checkRegularSeasonMatchupCounts(short(2), t26, rows)).toEqual([
++      { rule: "matchup_count", message: "2026 week 2: no regular-season matchups, but later weeks have them" },
++    ]);
++    expect(checkRegularSeasonMatchupCounts(short(1), t26, rows)).toEqual([]);
++  });
++
++  it("ignores playoff weeks", () => {
++    const extra = [...matchups, m({ id: "p2", season_id: "s25", week: 17, is_playoff: true })];
++    expect(checkRegularSeasonMatchupCounts(seasons, teams, extra)).toEqual([]);
++  });
++});
++
++describe("checkFinalMatchupsHaveScores", () => {
++  it("fires on a final matchup with a null score", () => {
++    const bad = [...matchups, m({ id: "x", season_id: "s26", week: 3, away_score: null })];
++    expect(checkFinalMatchupsHaveScores(seasons, bad)).toEqual([
++      { rule: "final_matchup_scores", message: "2026 week 3: final matchup x is missing a score" },
++    ]);
++  });
++
++  it("does not report a null score on a matchup still in progress", () => {
++    const live = [...matchups, m({ id: "y", season_id: "s26", week: 3, away_score: null, is_final: false })];
++    expect(checkFinalMatchupsHaveScores(seasons, live)).toEqual([]);
++  });
++});
++
++describe("checkLineupPointsFilled", () => {
++  it("fires on null points in a final week (F-03), counting bench rows too", () => {
++    const bad = [
++      ...lineups,
++      { team_id: "b26", week: 1, is_starter: false, points: null },
++      { team_id: "c26", week: 1, is_starter: true, points: null },
++    ];
++    expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
++      { rule: "lineup_points_null", message: "2026 week 1: 2 lineup rows have no points" },
++    ]);
++  });
++
++  it("does not report nulls in a week that is only partly final", () => {
++    const partly = [
++      ...matchups,
++      m({ id: "p1", season_id: "s26", week: 3, home_team_id: "a26", away_team_id: "b26", is_final: true }),
++      m({ id: "p2", season_id: "s26", week: 3, home_team_id: "c26", away_team_id: "d26", is_final: false }),
++    ];
++    const rows = [
++      ...lineups,
++      ...["a26", "b26", "c26", "d26"].map((t) => ({ team_id: t, week: 3, is_starter: true, points: null })),
++    ];
++    expect(checkLineupPointsFilled(seasons, teams, partly, rows)).toEqual([]);
++  });
++
++  it("fires when a team has rows in other weeks but none in this final week", () => {
++    const bad = [
++      ...lineups.filter((l) => !(l.team_id === "c26" && l.week === 1)),
++      { team_id: "c26", week: 2, is_starter: true, points: 5 },
++    ];
++    expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
++      { rule: "lineup_missing", message: "2026 week 1: team c26 has no lineup rows" },
++    ]);
++  });
++
++  it("reports all-null rows as missing points, not as missing rows (today's 2026 state)", () => {
++    const nulls = lineups.map((l) => (l.team_id === "d26" && l.week === 1 ? { ...l, points: null } : l));
++    expect(checkLineupPointsFilled(seasons, teams, matchups, nulls)).toEqual([
++      { rule: "lineup_points_null", message: "2026 week 1: 1 lineup rows have no points" },
++    ]);
++  });
++
++  it("fires when a team in a final week has no lineup rows at all", () => {
++    const bad = lineups.filter((l) => !(l.team_id === "d26" && l.week === 1));
++    expect(checkLineupPointsFilled(seasons, teams, matchups, bad)).toEqual([
++      { rule: "lineup_missing", message: "2026 week 1: team d26 has no lineup rows" },
++    ]);
++  });
++});
++
++describe("checkStarterSumsMatchScores", () => {
++  it("fires when starters don't add up to the matchup score", () => {
++    const bad = lineups.map((l) => (l.team_id === "b26" && l.week === 1 ? { ...l, points: 24 } : l));
++    const out = checkStarterSumsMatchScores(seasons, teams, matchups, bad);
++    expect(out).toHaveLength(1);
++    expect(out[0].message).toContain("starters sum to 24.00 but the matchup score is 25.00");
++  });
++
++  it("tolerates a 0.01 rounding difference", () => {
++    const close = lineups.map((l) => (l.team_id === "b26" && l.week === 1 ? { ...l, points: 25.01 } : l));
++    expect(checkStarterSumsMatchScores(seasons, teams, matchups, close)).toEqual([]);
++  });
++
++  it("leaves teams with null starter points to the null-points rule", () => {
++    const withNull = lineups.map((l) => (l.team_id === "b26" && l.week === 1 ? { ...l, points: null } : l));
++    expect(checkStarterSumsMatchScores(seasons, teams, matchups, withNull)).toEqual([]);
++  });
++
++  it("skips matchups that aren't final", () => {
++    const live = [
++      ...matchups,
++      m({ id: "l1", season_id: "s26", week: 3, home_team_id: "a26", away_team_id: "b26", home_score: 5, away_score: 5, is_final: false }),
++    ];
++    const rows = [...lineups, { team_id: "a26", week: 3, is_starter: true, points: 40 }];
++    expect(checkStarterSumsMatchScores(seasons, teams, live, rows)).toEqual([]);
++  });
++
++  it("ignores bench points", () => {
++    const benchHeavy = [...lineups, { team_id: "a26", week: 1, is_starter: false, points: 99 }];
++    expect(checkStarterSumsMatchScores(seasons, teams, matchups, benchHeavy)).toEqual([]);
++  });
++});
++
++describe("transaction count", () => {
++  it("fires when the count drops below the most ever seen (F-02)", () => {
++    expect(checkTransactionCountNotDropped(2026, 9, 140)).toEqual([
++      {
++        rule: "transactions_dropped",
++        message: "2026: 9 transactions now, but 140 were recorded by an earlier sync",
++      },
++    ]);
++  });
++
++  it("passes when the count holds or grows, or there is no baseline yet", () => {
++    expect(checkTransactionCountNotDropped(2026, 140, 140)).toEqual([]);
++    expect(checkTransactionCountNotDropped(2026, 150, 140)).toEqual([]);
++    expect(checkTransactionCountNotDropped(2026, 0, null)).toEqual([]);
++  });
++
++  it("parses the P1 sync_runs.message JSON contract", () => {
++    const msg = JSON.stringify({
++      season: 2026,
++      week: 13,
++      steps: [
++        { step: "matchups", ok: true, count: 15 },
++        { step: "transactions", ok: true, count: 9 },
++      ],
++    });
++    expect(transactionCountFromSyncMessage(msg)).toEqual({ season: 2026, count: 9 });
++  });
++
++  it("ignores plain-text messages, failed steps and malformed JSON", () => {
++    expect(transactionCountFromSyncMessage("Ingested 10 teams and 15 matchups")).toBeNull();
++    expect(transactionCountFromSyncMessage(null)).toBeNull();
++    expect(
++      transactionCountFromSyncMessage(
++        JSON.stringify({ season: 2026, steps: [{ step: "transactions", ok: false, count: 0 }] }),
++      ),
++    ).toBeNull();
++    expect(transactionCountFromSyncMessage(JSON.stringify([1, 2]))).toBeNull();
++  });
++
++  it("keeps the highest count per season", () => {
++    const msg = (season: number, count: number) =>
++      JSON.stringify({ season, week: 1, steps: [{ step: "transactions", ok: true, count }] });
++    const max = maxTransactionCounts([msg(2026, 9), msg(2026, 140), "plain", msg(2025, 3), msg(2026, 12)]);
++    expect([...max]).toEqual([
++      [2026, 140],
++      [2025, 3],
++    ]);
++  });
++});
++
++describe("checkLockedSeasonChampionship", () => {
++  it("fires when a locked season has no championship game", () => {
++    const bad = matchups.filter((x) => x.id !== "c1");
++    expect(checkLockedSeasonChampionship(seasons, bad)).toEqual([
++      { rule: "championship_count", message: "2025 is locked but has 0 championship games, expected 1" },
++    ]);
++  });
++
++  it("fires when a locked season has two (semifinals flagged, F-07)", () => {
++    const bad = [...matchups, m({ id: "c2", season_id: "s25", week: 16, is_playoff: true, is_championship: true })];
++    expect(checkLockedSeasonChampionship(seasons, bad)[0].message).toContain("has 2 championship games");
++  });
++
++  it("does not check the unlocked season", () => {
++    const flagged = [...matchups, m({ id: "s1", season_id: "s26", week: 16, is_playoff: true, is_championship: true })];
++    expect(checkLockedSeasonChampionship(seasons, flagged)).toEqual([]);
++  });
++});
++
++describe("checkFranchiseGuids", () => {
++  it("fires when an active franchise has no ESPN owner GUID", () => {
++    const bad = franchises.map((f) => (f.id === "fc" ? { ...f, espn_owner_ids: [] } : f));
++    expect(checkFranchiseGuids(seasons, teams, bad)).toEqual([
++      { rule: "franchise_guid", message: "C has a team in an unlocked season but no ESPN owner GUID" },
++    ]);
++  });
++
++  it("ignores a franchise that only played in locked seasons", () => {
++    const retired: FranchiseRow = { id: "fz", display_name: "Z", espn_owner_ids: [] };
++    const withRetired = [...teams, { id: "z25", season_id: "s25", franchise_id: "fz" }];
++    expect(checkFranchiseGuids(seasons, withRetired, [...franchises, retired])).toEqual([]);
++  });
++
++  it("flags a shared GUID even when both franchises have the same name", () => {
++    const twins: FranchiseRow[] = [
++      ...franchises,
++      { id: "fa2", display_name: "A", espn_owner_ids: ["{guid-a}"] },
++    ];
++    expect(checkFranchiseGuids(seasons, teams, twins)[0].message).toContain("belongs to both A and A");
++  });
++
++  it("does not flag a GUID listed twice on the same franchise", () => {
++    const dup = franchises.map((f) => (f.id === "fa" ? { ...f, espn_owner_ids: ["{guid-a}", "{guid-a}"] } : f));
++    expect(checkFranchiseGuids(seasons, teams, dup)).toEqual([]);
++  });
++
++  it("fires when one GUID belongs to two franchises", () => {
++    const bad = franchises.map((f) => (f.id === "fd" ? { ...f, espn_owner_ids: ["{guid-a}"] } : f));
++    expect(checkFranchiseGuids(seasons, teams, bad)[0].message).toContain("belongs to both A and D");
++  });
++
++  it("fires when a team points at a missing franchise", () => {
++    const bad = [...teams, { id: "z26", season_id: "s26", franchise_id: "gone" }];
++    expect(checkFranchiseGuids(seasons, bad, franchises)).toEqual([
++      { rule: "franchise_guid", message: "team z26 points at a missing franchise" },
++    ]);
++  });
++});
+diff --git a/src/lib/integrity/checks.ts b/src/lib/integrity/checks.ts
+new file mode 100644
+index 0000000..e860454
+--- /dev/null
++++ b/src/lib/integrity/checks.ts
+@@ -0,0 +1,363 @@
++/**
++ * Data-integrity rules run after every ESPN sync (plan P7, finding F-21).
++ *
++ * Every rule is a pure function over plain rows, so each one is unit-tested
++ * against a bad fixture. `scripts/check-integrity.ts` loads the rows from
++ * Supabase and fails the job when any rule returns a violation.
++ *
++ * Nothing here computes fantasy points: the starter-sum rule only compares
++ * two values that are already stored (AGENTS.md "Scoring is data").
++ */
++
++export interface SeasonRow {
++  id: string;
++  year: number;
++  is_locked: boolean;
++  regular_weeks: number;
++}
++
++export interface TeamRow {
++  id: string;
++  season_id: string;
++  franchise_id: string;
++}
++
++export interface FranchiseRow {
++  id: string;
++  display_name: string;
++  espn_owner_ids: string[];
++}
++
++export interface MatchupRow {
++  id: string;
++  season_id: string;
++  week: number;
++  home_team_id: string;
++  away_team_id: string;
++  home_score: number | null;
++  away_score: number | null;
++  is_playoff: boolean;
++  is_championship: boolean;
++  is_final: boolean;
++}
++
++export interface LineupRow {
++  team_id: string;
++  week: number;
++  is_starter: boolean;
++  points: number | null;
++}
++
++export interface Violation {
++  rule: string;
++  message: string;
++}
++
++/** Scores are numeric(8,2); allow for rounding in sums of 2-decimal values. */
++export const SCORE_TOLERANCE = 0.01;
++
++/** A (season, week) is "final" when it has matchups and every one is final.
++ * In-progress weeks are skipped by every rule that reads scores. */
++export function finalWeeks(matchups: readonly MatchupRow[]): Set<string> {
++  const allFinal = new Map<string, boolean>();
++  for (const m of matchups) {
++    const key = weekKey(m.season_id, m.week);
++    allFinal.set(key, (allFinal.get(key) ?? true) && m.is_final);
++  }
++  return new Set([...allFinal].filter(([, ok]) => ok).map(([key]) => key));
++}
++
++export function weekKey(seasonId: string, week: number): string {
++  return `${seasonId}:${week}`;
++}
++
++function seasonYear(seasons: readonly SeasonRow[]): (seasonId: string) => string {
++  const byId = new Map(seasons.map((s) => [s.id, s.year]));
++  return (seasonId) => String(byId.get(seasonId) ?? seasonId);
++}
++
++/** Rule 1: every regular-season week has exactly teams / 2 matchups, and no
++ * week is missing between week 1 and the latest week synced so far (capped at
++ * the season's regular_weeks). Playoff weeks are excluded (byes and
++ * consolation brackets vary).
++ *
++ * Limitation: a gap at the newest weeks just looks like a shorter season.
++ * Catching that needs the week from the latest successful sync_runs message
++ * (P1 JSON contract) and is left for when P1 lands. */
++export function checkRegularSeasonMatchupCounts(
++  seasons: readonly SeasonRow[],
++  teams: readonly TeamRow[],
++  matchups: readonly MatchupRow[],
++): Violation[] {
++  const yearOf = seasonYear(seasons);
++  const teamCount = new Map<string, number>();
++  for (const t of teams) teamCount.set(t.season_id, (teamCount.get(t.season_id) ?? 0) + 1);
++
++  const perWeek = new Map<string, { seasonId: string; week: number; count: number }>();
++  for (const m of matchups) {
++    if (m.is_playoff) continue;
++    const key = weekKey(m.season_id, m.week);
++    const entry = perWeek.get(key) ?? { seasonId: m.season_id, week: m.week, count: 0 };
++    entry.count += 1;
++    perWeek.set(key, entry);
++  }
++
++  const out: Violation[] = [];
++  const latestWeek = new Map<string, number>();
++  for (const { seasonId, week } of perWeek.values()) {
++    latestWeek.set(seasonId, Math.max(latestWeek.get(seasonId) ?? 0, week));
++  }
++  for (const s of seasons) {
++    const last = Math.min(latestWeek.get(s.id) ?? 0, s.regular_weeks);
++    for (let week = 1; week <= last; week += 1) {
++      if (!perWeek.has(weekKey(s.id, week))) {
++        out.push({
++          rule: "matchup_count",
++          message: `${s.year} week ${week}: no regular-season matchups, but later weeks have them`,
++        });
++      }
++    }
++  }
++  for (const { seasonId, week, count } of perWeek.values()) {
++    const expected = (teamCount.get(seasonId) ?? 0) / 2;
++    if (count !== expected) {
++      out.push({
++        rule: "matchup_count",
++        message: `${yearOf(seasonId)} week ${week}: ${count} regular-season matchups, expected ${expected}`,
++      });
++    }
++  }
++  return out;
++}
++
++/** Rule 2: every final matchup has both scores. */
++export function checkFinalMatchupsHaveScores(
++  seasons: readonly SeasonRow[],
++  matchups: readonly MatchupRow[],
++): Violation[] {
++  const yearOf = seasonYear(seasons);
++  return matchups
++    .filter((m) => m.is_final && (m.home_score == null || m.away_score == null))
++    .map((m) => ({
++      rule: "final_matchup_scores",
++      message: `${yearOf(m.season_id)} week ${m.week}: final matchup ${m.id} is missing a score`,
++    }));
++}
++
++/** Rule 3: in a final week, every team in a matchup has lineup rows, and no
++ * lineup row (starter, bench or IR) has null points. Bench and IR rows count
++ * because draft grades sum every row. */
++export function checkLineupPointsFilled(
++  seasons: readonly SeasonRow[],
++  teams: readonly TeamRow[],
++  matchups: readonly MatchupRow[],
++  lineups: readonly LineupRow[],
++): Violation[] {
++  const yearOf = seasonYear(seasons);
++  const seasonOfTeam = new Map(teams.map((t) => [t.id, t.season_id]));
++  const done = finalWeeks(matchups);
++  const missing = new Map<string, { seasonId: string; week: number; count: number }>();
++  for (const l of lineups) {
++    if (l.points != null) continue;
++    const seasonId = seasonOfTeam.get(l.team_id);
++    if (seasonId == null) continue;
++    const key = weekKey(seasonId, l.week);
++    if (!done.has(key)) continue;
++    const entry = missing.get(key) ?? { seasonId, week: l.week, count: 0 };
++    entry.count += 1;
++    missing.set(key, entry);
++  }
++  const out: Violation[] = [...missing.values()].map(({ seasonId, week, count }) => ({
++    rule: "lineup_points_null",
++    message: `${yearOf(seasonId)} week ${week}: ${count} lineup rows have no points`,
++  }));
++
++  // A failed roster sync for one team leaves it with no rows at all, which
++  // the null-points check above can't see.
++  const hasRows = new Set(lineups.map((l) => `${l.team_id}:${l.week}`));
++  for (const m of matchups) {
++    if (!done.has(weekKey(m.season_id, m.week))) continue;
++    for (const teamId of [m.home_team_id, m.away_team_id]) {
++      if (!hasRows.has(`${teamId}:${m.week}`)) {
++        out.push({
++          rule: "lineup_missing",
++          message: `${yearOf(m.season_id)} week ${m.week}: team ${teamId} has no lineup rows`,
++        });
++      }
++    }
++  }
++  return out;
++}
++
++/** Rule 4: in a final week, each team's starter points add up to its
++ * matchup score. Only checked when every starter has points (rule 3 reports
++ * the missing ones).
++ *
++ * Assumes a matchup lasts one NFL week: `matchups.week` is ESPN's
++ * matchupPeriodId and `lineup_entries.week` is the scoring period. They
++ * match because playoffMatchupPeriodLength is 1 in every season so far
++ * (2023-2026). A two-week playoff round would need the lineup weeks summed. */
++export function checkStarterSumsMatchScores(
++  seasons: readonly SeasonRow[],
++  teams: readonly TeamRow[],
++  matchups: readonly MatchupRow[],
++  lineups: readonly LineupRow[],
++): Violation[] {
++  const yearOf = seasonYear(seasons);
++  const seasonOfTeam = new Map(teams.map((t) => [t.id, t.season_id]));
++
++  const starterSum = new Map<string, { sum: number; hasNull: boolean; rows: number }>();
++  for (const l of lineups) {
++    if (!l.is_starter) continue;
++    const key = `${l.team_id}:${l.week}`;
++    const entry = starterSum.get(key) ?? { sum: 0, hasNull: false, rows: 0 };
++    entry.rows += 1;
++    if (l.points == null) entry.hasNull = true;
++    else entry.sum += l.points;
++    starterSum.set(key, entry);
++  }
++
++  const out: Violation[] = [];
++  for (const m of matchups) {
++    if (!m.is_final) continue;
++    const sides: [string, number | null][] = [
++      [m.home_team_id, m.home_score],
++      [m.away_team_id, m.away_score],
++    ];
++    for (const [teamId, score] of sides) {
++      if (score == null) continue;
++      const entry = starterSum.get(`${teamId}:${m.week}`);
++      if (entry == null || entry.rows === 0 || entry.hasNull) continue;
++      // Compare in whole cents so float error (25.01 - 25 = 0.0100000001)
++      // doesn't trip the tolerance.
++      const diffCents = Math.abs(Math.round(entry.sum * 100) - Math.round(score * 100));
++      if (diffCents > Math.round(SCORE_TOLERANCE * 100)) {
++        const seasonId = seasonOfTeam.get(teamId) ?? m.season_id;
++        out.push({
++          rule: "starter_sum",
++          message: `${yearOf(seasonId)} week ${m.week}: team ${teamId} starters sum to ${entry.sum.toFixed(2)} but the matchup score is ${score.toFixed(2)}`,
++        });
++      }
++    }
++  }
++  return out;
++}
++
++/** Rule 5: a season's transaction count never drops below the most ever
++ * seen for it (F-02: the sync used to wipe history). */
++export function checkTransactionCountNotDropped(
++  year: number,
++  currentCount: number,
++  maxPreviouslySeen: number | null,
++): Violation[] {
++  if (maxPreviouslySeen == null || currentCount >= maxPreviouslySeen) return [];
++  return [
++    {
++      rule: "transactions_dropped",
++      message: `${year}: ${currentCount} transactions now, but ${maxPreviouslySeen} were recorded by an earlier sync`,
++    },
++  ];
++}
++
++/** Read the transactions count from one `sync_runs.message`, using the JSON
++ * contract from plan P1:
++ * `{"season":2026,"week":13,"steps":[{"step":"transactions","ok":true,"count":9}]}`.
++ * Messages from before that contract (plain text) return null. */
++export function transactionCountFromSyncMessage(
++  message: string | null,
++): { season: number; count: number } | null {
++  if (message == null) return null;
++  let parsed: unknown;
++  try {
++    parsed = JSON.parse(message);
++  } catch {
++    return null;
++  }
++  if (!isRecord(parsed) || typeof parsed.season !== "number" || !Array.isArray(parsed.steps)) {
++    return null;
++  }
++  for (const step of parsed.steps) {
++    if (
++      isRecord(step) &&
++      step.step === "transactions" &&
++      step.ok === true &&
++      typeof step.count === "number"
++    ) {
++      return { season: parsed.season, count: step.count };
++    }
++  }
++  return null;
++}
++
++/** Highest transactions count per season across sync_runs messages. */
++export function maxTransactionCounts(messages: readonly (string | null)[]): Map<number, number> {
++  const max = new Map<number, number>();
++  for (const message of messages) {
++    const parsed = transactionCountFromSyncMessage(message);
++    if (parsed == null) continue;
++    max.set(parsed.season, Math.max(max.get(parsed.season) ?? 0, parsed.count));
++  }
++  return max;
++}
++
++/** Rule 6: every locked season has exactly one championship game. */
++export function checkLockedSeasonChampionship(
++  seasons: readonly SeasonRow[],
++  matchups: readonly MatchupRow[],
++): Violation[] {
++  const count = new Map<string, number>();
++  for (const m of matchups) {
++    if (m.is_championship) count.set(m.season_id, (count.get(m.season_id) ?? 0) + 1);
++  }
++  return seasons
++    .filter((s) => s.is_locked && (count.get(s.id) ?? 0) !== 1)
++    .map((s) => ({
++      rule: "championship_count",
++      message: `${s.year} is locked but has ${count.get(s.id) ?? 0} championship games, expected 1`,
++    }));
++}
++
++/** Rule 7: every franchise with a team in an unlocked season carries at
++ * least one ESPN owner GUID, and no GUID belongs to two franchises. Without
++ * this the sync can't map ESPN teams to franchises. */
++export function checkFranchiseGuids(
++  seasons: readonly SeasonRow[],
++  teams: readonly TeamRow[],
++  franchises: readonly FranchiseRow[],
++): Violation[] {
++  const unlocked = new Set(seasons.filter((s) => !s.is_locked).map((s) => s.id));
++  const activeFranchiseIds = new Set(
++    teams.filter((t) => unlocked.has(t.season_id)).map((t) => t.franchise_id),
++  );
++  const out: Violation[] = [];
++  const ownerOf = new Map<string, FranchiseRow>();
++  for (const f of franchises) {
++    if (activeFranchiseIds.has(f.id) && f.espn_owner_ids.length === 0) {
++      out.push({
++        rule: "franchise_guid",
++        message: `${f.display_name} has a team in an unlocked season but no ESPN owner GUID`,
++      });
++    }
++    for (const guid of f.espn_owner_ids) {
++      const other = ownerOf.get(guid);
++      if (other != null && other.id !== f.id) {
++        out.push({
++          rule: "franchise_guid",
++          message: `ESPN owner GUID ${guid} belongs to both ${other.display_name} and ${f.display_name}`,
++        });
++      }
++      ownerOf.set(guid, f);
++    }
++  }
++  const franchiseIds = new Set(franchises.map((f) => f.id));
++  for (const t of teams) {
++    if (!franchiseIds.has(t.franchise_id)) {
++      out.push({ rule: "franchise_guid", message: `team ${t.id} points at a missing franchise` });
++    }
++  }
++  return out;
++}
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value);
++}
+diff --git a/tsconfig.json b/tsconfig.json
+index cf9c65d..f88b45b 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -6,6 +6,7 @@
+     "skipLibCheck": true,
+     "strict": true,
+     "noEmit": true,
++    "allowImportingTsExtensions": true,
+     "esModuleInterop": true,
+     "module": "esnext",
+     "moduleResolution": "bundler",

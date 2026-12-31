@@ -1,0 +1,71 @@
+diff --git a/package.json b/package.json
+index f240def..1993787 100644
+--- a/package.json
++++ b/package.json
+@@ -22,7 +22,7 @@
+     "react": "19.2.8",
+     "react-dom": "19.2.8",
+     "server-only": "^0.0.1",
+-    "zod": "^3.23.8"
++    "zod": "^4.6.7"
+   },
+   "devDependencies": {
+     "@fontsource/playfair-display": "5.3.0",
+@@ -32,17 +32,17 @@
+     "@types/node": "^22.20.1",
+     "@types/react": "^19",
+     "@types/react-dom": "^19",
+-    "@vitejs/plugin-react": "^4.3.3",
++    "@vitejs/plugin-react": "^6.3.1",
+     "eslint": "^9",
+     "eslint-config-next": "16.4.6",
+     "jsdom": "^25.0.1",
+     "png-to-ico": "^3.0.2",
+-    "satori": "0.33.3",
++    "satori": "0.33.5",
+     "sharp": "^0.35.6",
+     "supabase": "^2.114.0",
+     "tailwindcss": "^4",
+     "typescript": "^5",
+-    "vitest": "^2.1.4"
++    "vitest": "^4.1.12"
+   },
+   "packageManager": "pnpm@11.21.0"
+ }
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 3d3ed00..8fe3154 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -2,3 +2,5 @@ allowBuilds:
+   esbuild: true
+   sharp: false
+   unrs-resolver: false
++overrides:
++  fflate@0.7.3: 0.7.5
+diff --git a/src/lib/env.ts b/src/lib/env.ts
+index b231f3a..0aaec44 100644
+--- a/src/lib/env.ts
++++ b/src/lib/env.ts
+@@ -15,11 +15,11 @@ import { z } from "zod";
+ 
+ const publicEnvSchema = z.object({
+   NEXT_PUBLIC_SUPABASE_URL: z
+-    .string({ required_error: "NEXT_PUBLIC_SUPABASE_URL is not set" })
++    .string({ error: "NEXT_PUBLIC_SUPABASE_URL is not set" })
+     .refine((v) => v !== "", 'NEXT_PUBLIC_SUPABASE_URL is empty (a missing Actions variable expands to "")')
+     .refine((v) => v === "" || z.string().url().safeParse(v).success, "NEXT_PUBLIC_SUPABASE_URL is not a valid URL"),
+   NEXT_PUBLIC_SUPABASE_ANON_KEY: z
+-    .string({ required_error: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" })
++    .string({ error: "NEXT_PUBLIC_SUPABASE_ANON_KEY is not set" })
+     .min(20, "NEXT_PUBLIC_SUPABASE_ANON_KEY is empty or too short to be a real key"),
+ });
+ 
+@@ -43,7 +43,7 @@ export function getPublicEnv(): PublicEnv {
+ }
+ 
+ const serviceRoleKeySchema = z
+-  .string({ required_error: "SUPABASE_SERVICE_ROLE_KEY is not set" })
++  .string({ error: "SUPABASE_SERVICE_ROLE_KEY is not set" })
+   .min(20, "SUPABASE_SERVICE_ROLE_KEY is empty or too short to be a real key");
+ 
+ /** Server-only service-role key, validated. */
